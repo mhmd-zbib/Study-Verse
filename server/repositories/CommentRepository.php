@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../config/Database.php';
 require_once __DIR__ . '/../dtos/CommentListResponse.php';
+require_once __DIR__ . '/../dtos/CommentCreateResponse.php';
 
 class CommentRepository {
     public function create($post_id, $user_id, $content): CommentCreateResponse {

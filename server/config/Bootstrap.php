@@ -15,6 +15,7 @@ require_once __DIR__ . '/../routers/user_router.php';
 require_once __DIR__ . '/../routers/post_router.php';
 require_once __DIR__ . '/../routers/engagement_router.php';
 require_once __DIR__ . '/../routers/comment_router.php';
+require_once __DIR__ . '/../routers/relationship_router.php';
 
 // Centralized router function
 function route_request($request_uri, $request_method, $userController, $postController) {

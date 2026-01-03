@@ -14,3 +14,13 @@ register_route('POST', '/api/posts/{id}/votes', function($params) use ($engageme
 	echo json_encode($response);
     exit;
 });
+
+// GET /api/posts/{id}/votes?type=upvote|downvote
+register_route('GET', '/api/posts/{id}/votes', function($params) use ($engagementController) {
+	$post_id = $params['id'];
+	$type = isset($_GET['type']) ? $_GET['type'] : null;
+	$response = $engagementController->listVoters($post_id, $type);
+	http_response_code($response->status === 'success' ? 200 : 400);
+	echo json_encode($response);
+	exit;
+});

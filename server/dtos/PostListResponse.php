@@ -7,7 +7,9 @@ class PostListResponse {
             return [
                 'id' => (int)$post['id'],
                 'user_id' => (int)$post['user_id'],
+                'title' => $post['title'] ?? null,
                 'content' => $post['content'],
+                'image' => $post['image'] ?? null,
                 'type' => $post['type'],
                 'created_at' => $post['created_at'],
                 'updated_at' => $post['updated_at'],

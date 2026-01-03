@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../config/ErrorHandler.php';
 require_once __DIR__ . '/../repositories/PostRepository.php';
 require_once __DIR__ . '/../dtos/PostListFilter.php';
+require_once __DIR__ . '/../dtos/PageResponse.php';
 
 class PostService {
     private $repo;
@@ -13,13 +14,20 @@ class PostService {
         if (!isset($data['type'])) {
             throw new ErrorHandler('Post type is required.', 400);
         }
-        
+        if (!isset($data['title'])) {
+            throw new ErrorHandler('Post title is required.', 400);
+        }
         $allowedTypes = ['Computer Science', 'Mathematics', 'Physics', 'Chemistry', 'Biology', 'Engineering', 'Business', 'Psychology', 'History', 'Literature'];
         if (!in_array($data['type'], $allowedTypes)) {
             throw new ErrorHandler('Invalid post type.', 400);
         }
-        
-        $postResponse = $this->repo->create($user_id, $data['content'], $data['type']);
+        $postResponse = $this->repo->create(
+            $user_id,
+            $data['title'],
+            $data['content'],
+            $data['image'] ?? null,
+            $data['type']
+        );
         if ($postResponse === null) {
             throw new ErrorHandler('Failed to create post.', 500);
         }
@@ -43,8 +51,9 @@ class PostService {
             }
             $type = $data['type'];
         }
-        
-        $post = $this->repo->update($id, $data['content'], $type);
+        $title = $data['title'] ?? null;
+        $image = array_key_exists('image', $data) ? $data['image'] : null;
+        $post = $this->repo->update($id, $title, $data['content'], $image, $type);
         if ($post === null) {
             throw new ErrorHandler('Failed to update post.', 500);
         }
@@ -58,12 +67,14 @@ class PostService {
         }
     }
 
-    public function list(PostListFilter $filter) {
-        $posts = $this->repo->list($filter);
-        // if ($posts === null) {
-        //     return [];
-        // }
-        return $posts;
+    public function list(PostListFilter $filter, $current_user_id = null) {
+        $result = $this->repo->list($filter, $current_user_id);
+        return new PageResponse(
+            $result['posts'],
+            $result['totalElements'],
+            $result['currentPage'],
+            $result['pageSize']
+        );
     }
 }
 

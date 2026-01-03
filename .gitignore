@@ -2,6 +2,10 @@
 vendor/
 composer.lock
 
+# Environment files
+.env
+server/.env
+
 # IDE
 .vscode/
 .idea/

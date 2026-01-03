@@ -43,7 +43,7 @@ register_route('DELETE', '/api/posts/{id}', function($params) use ($postControll
 register_route('GET', '/api/posts', function() use ($postController, $authMiddleware) {
 	$user = $authMiddleware->handle();
 	$filters = $_GET;
-	$response = $postController->list($filters);
+	$response = $postController->list($filters, $user->id);
 	http_response_code($response->status === 'success' ? 200 : 404);
 	echo json_encode($response);
 	exit;

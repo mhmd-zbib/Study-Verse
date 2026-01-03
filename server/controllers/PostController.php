@@ -30,9 +30,9 @@ class PostController {
         return new ApiResponse(ApiStatus::SUCCESS, 'Post deleted successfully.');
     }
 
-    public function list($filters = []) {
+    public function list($filters = [], $current_user_id = null) {
         $filter = new PostListFilter($filters);
-        $posts = $this->service->list($filter);
-        return new ApiResponse(ApiStatus::SUCCESS, 'Posts fetched successfully.', $posts->toArray());
+        $pageResponse = $this->service->list($filter, $current_user_id);
+        return new ApiResponse(ApiStatus::SUCCESS, 'Posts fetched successfully.', $pageResponse);
     }
 }

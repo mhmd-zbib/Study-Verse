@@ -25,4 +25,8 @@ class EngagementService {
                 return new ApiResponse(ApiStatus::ERROR, 'Unknown engagement type.');
         }
     }
+
+    public function listVoters($post_id, $type = null) {
+        return $this->repo->listVoters($post_id, $type);
+    }
 }

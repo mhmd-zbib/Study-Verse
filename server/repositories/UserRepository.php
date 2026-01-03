@@ -67,7 +67,17 @@ class UserRepository {
     public function getProfile($userId): ?ProfileResponse {
         global $conn;
         $userId = intval($userId);
-        $sql = "SELECT u.id, u.username, u.email, p.bio, p.avatar_url FROM users u LEFT JOIN profile p ON u.id = p.user_id WHERE u.id = $userId";
+        $sql = "SELECT 
+                    u.id, 
+                    u.username, 
+                    u.email, 
+                    p.bio, 
+                    p.avatar_url,
+                    (SELECT COUNT(*) FROM user_relationships WHERE following_id = u.id) as followers_count,
+                    (SELECT COUNT(*) FROM user_relationships WHERE follower_id = u.id) as following_count
+                FROM users u 
+                LEFT JOIN profile p ON u.id = p.user_id 
+                WHERE u.id = $userId";
         $result = mysqli_query($conn, $sql);
         if ($row = mysqli_fetch_assoc($result)) {
             return new ProfileResponse($row);
