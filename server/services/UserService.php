@@ -10,25 +10,25 @@ class UserService {
 
     public function signup($data) {
         $user = $this->repo->create($data['username'], $data['email'], $data['password']);
-        if ($user) {
-            return $user;
+        if ($user === null) {
+            throw new ErrorHandler('Failed to register user.', 500);
         }
-        throw new ErrorHandler('Failed to register user.', 500);
+        return $user;
     }
 
     public function login($data) {
         $user = $this->repo->findByEmail($data['email']);
-        if ($user && password_verify($data['password'], $user['password_hash'])) {
-            return $user;
+        if ($user === null || !password_verify($data['password'], $user->user['password_hash'])) {
+            throw new ErrorHandler('Invalid email or password.', 401);
         }
-        throw new ErrorHandler('Invalid email or password.', 401);
+        return $user;
     }
 
     public function getProfile($userId) {
         $profile = $this->repo->getProfile($userId);
-        if ($profile) {
-            return $profile;
+        if ($profile === null) {
+            throw new ErrorHandler('Profile not found.', 404);
         }
-        throw new ErrorHandler('Profile not found.', 404);
+        return $profile;
     }
 }

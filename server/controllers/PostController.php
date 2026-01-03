@@ -11,36 +11,26 @@ class PostController {
 
     public function create($data) {
         $post = $this->service->create($data);
-        $status = $post ? ApiStatus::SUCCESS : ApiStatus::ERROR;
-        $message = $post ? 'Post created successfully.' : 'Failed to create post.';
-        return new ApiResponse($status, $message, $post);
+        return new ApiResponse(ApiStatus::SUCCESS, 'Post created successfully.', $post);
     }
 
     public function get($id) {
         $post = $this->service->get($id);
-        $status = $post ? ApiStatus::SUCCESS : ApiStatus::NOT_FOUND;
-        $message = $post ? 'Post fetched successfully.' : 'Post not found.';
-        return new ApiResponse($status, $message, $post);
+        return new ApiResponse(ApiStatus::SUCCESS, 'Post fetched successfully.', $post);
     }
 
     public function update($id, $data) {
         $post = $this->service->update($id, $data);
-        $status = $post ? ApiStatus::SUCCESS : ApiStatus::ERROR;
-        $message = $post ? 'Post updated successfully.' : 'Failed to update post.';
-        return new ApiResponse($status, $message, $post);
+        return new ApiResponse(ApiStatus::SUCCESS, 'Post updated successfully.', $post);
     }
 
     public function delete($id) {
-        $success = $this->service->delete($id);
-        $status = $success ? ApiStatus::SUCCESS : ApiStatus::ERROR;
-        $message = $success ? 'Post deleted successfully.' : 'Failed to delete post.';
-        return new ApiResponse($status, $message);
+         $this->service->delete($id);
+        return new ApiResponse(ApiStatus::SUCCESS, 'Post deleted successfully.');
     }
 
     public function list($filters = []) {
         $posts = $this->service->list($filters);
-        $status = is_array($posts) ? ApiStatus::SUCCESS : ApiStatus::ERROR;
-        $message = is_array($posts) ? 'Posts fetched successfully.' : 'Failed to fetch posts.';
-        return new ApiResponse($status, $message, $posts);
+        return new ApiResponse(ApiStatus::SUCCESS, 'Posts fetched successfully.', $posts);
     }
 }
