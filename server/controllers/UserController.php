@@ -29,4 +29,9 @@ class UserController {
         $message = $profile ? 'Profile fetched successfully.' : 'Profile not found.';
         return new ApiResponse($status, $message, $profile);
     }
+
+    public function test () {
+        return new ApiResponse(ApiStatus::SUCCESS, 'User controller is working.');
+    }
+
 }

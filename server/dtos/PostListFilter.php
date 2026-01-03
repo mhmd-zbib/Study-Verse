@@ -4,7 +4,7 @@ class PostListFilter {
         'id', 'user_id', 'content', 'created_at', 'updated_at', 'timestamp'
     ];
     public ?int $user_id = null;
-    public ?string $sort_by = 'timestamp';
+    public ?string $sort_by = 'created_at';
     public ?string $order = 'desc';
     public ?int $limit = null;
     public ?int $offset = null;

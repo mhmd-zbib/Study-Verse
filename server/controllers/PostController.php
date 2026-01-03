@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../services/PostService.php';
 require_once __DIR__ . '/../dtos/ApiResponse.php';
 require_once __DIR__ . '/../dtos/ApiStatus.php';
+require_once __DIR__ . '/../dtos/PostListFilter.php';
 
 class PostController {
     private $service;
@@ -9,8 +10,8 @@ class PostController {
         $this->service = new PostService();
     }
 
-    public function create($data) {
-        $post = $this->service->create($data);
+    public function create($user_id, $data) {
+        $post = $this->service->create($user_id, $data);
         return new ApiResponse(ApiStatus::SUCCESS, 'Post created successfully.', $post);
     }
 
@@ -30,7 +31,8 @@ class PostController {
     }
 
     public function list($filters = []) {
-        $posts = $this->service->list($filters);
-        return new ApiResponse(ApiStatus::SUCCESS, 'Posts fetched successfully.', $posts);
+        $filter = new PostListFilter($filters);
+        $posts = $this->service->list($filter);
+        return new ApiResponse(ApiStatus::SUCCESS, 'Posts fetched successfully.', $posts->toArray());
     }
 }

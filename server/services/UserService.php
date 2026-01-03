@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../repositories/UserRepository.php';
 require_once __DIR__ . '/../config/ErrorHandler.php';
+require_once __DIR__ . '/../dtos/UserLoginResponse.php';
 
 class UserService {
     private $repo;
@@ -13,15 +14,28 @@ class UserService {
         if ($user === null) {
             throw new ErrorHandler('Failed to register user.', 500);
         }
+        $token = bin2hex(random_bytes(32));
+        $this->repo->setToken($user->id, $token);
+        $user->token = $token;
         return $user;
     }
 
     public function login($data) {
-        $user = $this->repo->findByEmail($data['email']);
-        if ($user === null || !password_verify($data['password'], $user->user['password_hash'])) {
+        $userRow = $this->repo->findByEmailWithPassword($data['email']);
+        if ($userRow === null) {
             throw new ErrorHandler('Invalid email or password.', 401);
         }
-        return $user;
+        
+        if (!password_verify($data['password'], $userRow['password_hash'])) {
+            throw new ErrorHandler('Invalid email or password.', 401);
+        }
+        
+        $token = bin2hex(random_bytes(32));
+        $this->repo->setToken($userRow['id'], $token);
+        
+        // Create response DTO
+        $userRow['token'] = $token;
+        return new UserLoginResponse($userRow);
     }
 
     public function getProfile($userId) {

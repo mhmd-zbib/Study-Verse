@@ -1,5 +1,5 @@
 <?php
-require_once __DIR__ . '/../config.php';
+require_once __DIR__ . '/../config/Database.php';
 require_once __DIR__ . '/../dtos/PostCreateResponse.php';
 require_once __DIR__ . '/../dtos/PostGetResponse.php';
 require_once __DIR__ . '/../dtos/PostListResponse.php';
@@ -9,16 +9,17 @@ require_once __DIR__ . '/../dtos/PostListFilter.php';
 
 class PostRepository
 {
-    public function create($user_id, $content): ?PostCreateResponse
+    public function create($user_id, $content, $type): ?PostCreateResponse
     {
         global $conn;
         $user_id = intval($user_id);
         $content = mysqli_real_escape_string($conn, $content);
-        $sql = "INSERT INTO posts (user_id, content, created_at, updated_at) VALUES ($user_id, '$content', NOW(), NOW())";
+        $type = mysqli_real_escape_string($conn, $type);
+        $sql = "INSERT INTO posts (user_id, content, type, created_at, updated_at) VALUES ($user_id, '$content', '$type', NOW(), NOW())";
         if (mysqli_query($conn, $sql)) {
             $post_id = mysqli_insert_id($conn);
             $post = $this->get($post_id);
-            return new PostCreateResponse('success', $post->post, 'Post created successfully.');
+            return $post ? new PostCreateResponse(get_object_vars($post)) : null;
         }
         return null;
     }
@@ -27,27 +28,34 @@ class PostRepository
     {
         global $conn;
         $id = intval($id);
-        $sql = "SELECT p.*, u.username, u.email, es.upvotes, es.downvotes, es.shares, es.comments
+        $sql = "SELECT p.*, u.username, u.email, COALESCE(es.upvotes, 0) as upvotes, COALESCE(es.downvotes, 0) as downvotes, COALESCE(es.shares, 0) as shares, COALESCE(es.comments, 0) as comments
                 FROM posts p
                 JOIN users u ON p.user_id = u.id
-                LEFT JOIN engagementstats es ON p.id = es.post_id
+                LEFT JOIN engagement_stats es ON p.id = es.post_id
                 WHERE p.id = $id";
         $result = mysqli_query($conn, $sql);
         if ($row = mysqli_fetch_assoc($result)) {
-            return new PostGetResponse('success', $row, 'Post fetched successfully.');
+            return new PostGetResponse($row);
         }
         return null;
     }
 
-    public function update($id, $content): ?PostUpdateResponse
+    public function update($id, $content, $type = null): ?PostUpdateResponse
     {
         global $conn;
         $id = intval($id);
         $content = mysqli_real_escape_string($conn, $content);
-        $sql = "UPDATE posts SET content = '$content', updated_at = NOW() WHERE id = $id";
+        
+        if ($type !== null) {
+            $type = mysqli_real_escape_string($conn, $type);
+            $sql = "UPDATE posts SET content = '$content', type = '$type', updated_at = NOW() WHERE id = $id";
+        } else {
+            $sql = "UPDATE posts SET content = '$content', updated_at = NOW() WHERE id = $id";
+        }
+        
         if (mysqli_query($conn, $sql)) {
             $post = $this->get($id);
-            return new PostUpdateResponse('success', $post ? $post->post : null, 'Post updated successfully.');
+            return $post ? new PostUpdateResponse(get_object_vars($post)) : null;
         }
         return null;
     }
@@ -58,7 +66,7 @@ class PostRepository
         $id = intval($id);
         $sql = "DELETE FROM posts WHERE id = $id";
         if (mysqli_query($conn, $sql)) {
-            return new PostDeleteResponse('success', 'Post deleted successfully.');
+            return new PostDeleteResponse(true);
         }
         return null;
     }
@@ -73,27 +81,31 @@ class PostRepository
             $where = "WHERE p.user_id = $user_id";
         }
 
-        $sort_by = in_array($filter->sort_by, PostListFilter::ALLOWED_SORT_FIELDS) ? $filter->sort_by : 'timestamp';
+        $sort_by = in_array($filter->sort_by, PostListFilter::ALLOWED_SORT_FIELDS) ? $filter->sort_by : 'created_at';
         $order = strtolower($filter->order) === 'asc' ? 'ASC' : 'DESC';
-        $limit = $filter->limit !== null ? "LIMIT " . intval($filter->limit) : '';
-        $offset = $filter->offset !== null ? "OFFSET " . intval($filter->offset) : '';
+        
+        // Build LIMIT and OFFSET clause
+        $limitClause = '';
+        if ($filter->limit !== null) {
+            $limitClause = " LIMIT " . intval($filter->limit);
+            if ($filter->offset !== null) {
+                $limitClause .= " OFFSET " . intval($filter->offset);
+            }
+        }
 
-        $sql = "SELECT p.*, u.username, u.email, es.upvotes, es.downvotes, es.shares, es.comments
+        $sql = "SELECT p.*, u.username, u.email, COALESCE(es.upvotes, 0) as upvotes, COALESCE(es.downvotes, 0) as downvotes, COALESCE(es.shares, 0) as shares, COALESCE(es.comments, 0) as comments
             FROM posts p
             JOIN users u ON p.user_id = u.id
-            LEFT JOIN engagementstats es ON p.id = es.post_id
+            LEFT JOIN engagement_stats es ON p.id = es.post_id
             $where
-            ORDER BY p.$sort_by $order
-            $limit $offset";
+            ORDER BY p.$sort_by $order$limitClause";
 
         $result = mysqli_query($conn, $sql);
         $posts = [];
         while ($row = mysqli_fetch_assoc($result)) {
             $posts[] = $row;
         }
-        $status = empty($posts) ? 'empty' : 'success';
-        $message = empty($posts) ? 'No posts found.' : 'Posts fetched successfully.';
-        return new PostListResponse($status, $posts, $message);
+        return new PostListResponse($posts);
     }
 
 }

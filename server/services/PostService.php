@@ -9,16 +9,21 @@ class PostService {
         $this->repo = new PostRepository();
     }
 
-    public function create($data) {
-        $post_id = $this->repo->create($data['user_id'], $data['content']);
-        if ($post_id === null) {
+    public function create($user_id, $data) {
+        if (!isset($data['type'])) {
+            throw new ErrorHandler('Post type is required.', 400);
+        }
+        
+        $allowedTypes = ['Computer Science', 'Mathematics', 'Physics', 'Chemistry', 'Biology', 'Engineering', 'Business', 'Psychology', 'History', 'Literature'];
+        if (!in_array($data['type'], $allowedTypes)) {
+            throw new ErrorHandler('Invalid post type.', 400);
+        }
+        
+        $postResponse = $this->repo->create($user_id, $data['content'], $data['type']);
+        if ($postResponse === null) {
             throw new ErrorHandler('Failed to create post.', 500);
         }
-        $post = $this->repo->get($post_id);
-        if ($post === null) {
-            throw new ErrorHandler('Failed to fetch created post.', 500);
-        }
-        return $post;
+        return $postResponse;
     }
 
     public function get($id) {
@@ -30,7 +35,16 @@ class PostService {
     }
 
     public function update($id, $data) {
-        $post = $this->repo->update($id, $data['content']);
+        $type = null;
+        if (isset($data['type'])) {
+            $allowedTypes = ['Computer Science', 'Mathematics', 'Physics', 'Chemistry', 'Biology', 'Engineering', 'Business', 'Psychology', 'History', 'Literature'];
+            if (!in_array($data['type'], $allowedTypes)) {
+                throw new ErrorHandler('Invalid post type.', 400);
+            }
+            $type = $data['type'];
+        }
+        
+        $post = $this->repo->update($id, $data['content'], $type);
         if ($post === null) {
             throw new ErrorHandler('Failed to update post.', 500);
         }

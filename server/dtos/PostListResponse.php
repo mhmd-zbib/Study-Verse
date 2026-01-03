@@ -1,11 +1,27 @@
 <?php
 class PostListResponse {
-    public $status;
-    public $posts;
-    public $message;
-    public function __construct($status, $posts = [], $message = '') {
-        $this->status = $status;
-        $this->posts = $posts;
-        $this->message = $message;
+    private $posts;
+
+    public function __construct($posts = []) {
+        $this->posts = array_map(function($post) {
+            return [
+                'id' => (int)$post['id'],
+                'user_id' => (int)$post['user_id'],
+                'content' => $post['content'],
+                'type' => $post['type'],
+                'created_at' => $post['created_at'],
+                'updated_at' => $post['updated_at'],
+                'username' => $post['username'],
+                'email' => $post['email'],
+                'upvotes' => (int)($post['upvotes'] ?? 0),
+                'downvotes' => (int)($post['downvotes'] ?? 0),
+                'shares' => (int)($post['shares'] ?? 0),
+                'comments' => (int)($post['comments'] ?? 0)
+            ];
+        }, $posts);
+    }
+
+    public function toArray() {
+        return $this->posts;
     }
 }

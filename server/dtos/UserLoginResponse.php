@@ -1,11 +1,14 @@
 <?php
 class UserLoginResponse {
-    public $status;
-    public $user;
-    public $message;
-    public function __construct($status, $user = null, $message = '') {
-        $this->status = $status;
-        $this->user = $user;
-        $this->message = $message;
+    public $id;
+    public $username;
+    public $email;
+    public $token;
+
+    public function __construct($data) {
+        $this->id = $data['id'];
+        $this->username = $data['username'];
+        $this->email = $data['email'];
+        $this->token = $data['token'] ?? null;
     }
 }

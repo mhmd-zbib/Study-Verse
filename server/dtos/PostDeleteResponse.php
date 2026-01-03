@@ -1,9 +1,8 @@
 <?php
 class PostDeleteResponse {
-    public $status;
-    public $message;
-    public function __construct($status, $message = '') {
-        $this->status = $status;
-        $this->message = $message;
+    public $success;
+
+    public function __construct($success = true) {
+        $this->success = $success;
     }
 }

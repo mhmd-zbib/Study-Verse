@@ -5,4 +5,5 @@ class User {
     public $email;
     public $password_hash;
     public $created_at;
+    public $token; 
 }
