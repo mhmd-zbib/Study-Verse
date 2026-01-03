@@ -6,6 +6,9 @@ composer.lock
 .env
 server/.env
 
+# Docker
+docker-compose.override.yml
+
 # IDE
 .vscode/
 .idea/
