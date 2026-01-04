@@ -9,7 +9,9 @@ class CommentListResponse {
                 'post_id' => $comment['post_id'],
                 'user_id' => $comment['user_id'],
                 'content' => $comment['content'],
-                'created_at' => $comment['created_at']
+                'created_at' => $comment['created_at'],
+                'username' => $comment['username'] ?? null,
+                'email' => $comment['email'] ?? null
             ];
         }, $comments);
     }

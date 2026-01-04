@@ -45,6 +45,8 @@ class _LoginScreenState extends State<LoginScreen> {
         if (response.isSuccess && response.data != null) {
           // Save the auth token securely
           await _apiService.saveAuthToken(response.data!.token);
+          await _apiService.saveUsername(response.data!.user.username);
+          await _apiService.saveUserId(response.data!.user.id);
           
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(

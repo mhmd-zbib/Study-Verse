@@ -11,6 +11,12 @@ import '../models/signup_response.dart';
 import '../models/post_list_response.dart';
 import '../models/post_create_request.dart';
 import '../models/post.dart';
+import '../models/comment.dart';
+import '../models/comment_request.dart';
+import '../models/vote_request.dart';
+import '../models/profile_response.dart';
+import '../models/follower.dart';
+import '../models/follow_response.dart';
 import '../utils/constants.dart';
 
 class ApiService {
@@ -32,6 +38,49 @@ class ApiService {
     await file.writeAsString(token);
     log('✅ Token saved to: ${file.path}', name: 'API');
     log('✅ Token value: ${token.substring(0, 20)}...', name: 'API');
+  }
+
+  /// Save username
+  Future<void> saveUsername(String username) async {
+    final directory = await getApplicationDocumentsDirectory();
+    final file = File('${directory.path}/username.txt');
+    await file.writeAsString(username);
+  }
+
+  /// Save user ID
+  Future<void> saveUserId(int userId) async {
+    final directory = await getApplicationDocumentsDirectory();
+    final file = File('${directory.path}/user_id.txt');
+    await file.writeAsString(userId.toString());
+  }
+
+  /// Load username
+  Future<String> loadUsername() async {
+    try {
+      final directory = await getApplicationDocumentsDirectory();
+      final file = File('${directory.path}/username.txt');
+      if (await file.exists()) {
+        return await file.readAsString();
+      }
+    } catch (e) {
+      log('Error loading username: $e', name: 'API');
+    }
+    return '';
+  }
+
+  /// Load user ID
+  Future<int?> loadUserId() async {
+    try {
+      final directory = await getApplicationDocumentsDirectory();
+      final file = File('${directory.path}/user_id.txt');
+      if (await file.exists()) {
+        final content = await file.readAsString();
+        return int.tryParse(content);
+      }
+    } catch (e) {
+      log('Error loading user ID: $e', name: 'API');
+    }
+    return null;
   }
 
   /// Load authentication token from storage
@@ -58,6 +107,16 @@ class ApiService {
       if (await file.exists()) {
         await file.delete();
       }
+      // Also delete username and user ID
+      final directory = await getApplicationDocumentsDirectory();
+      final usernameFile = File('${directory.path}/username.txt');
+      if (await usernameFile.exists()) {
+        await usernameFile.delete();
+      }
+      final userIdFile = File('${directory.path}/user_id.txt');
+      if (await userIdFile.exists()) {
+        await userIdFile.delete();
+      }
       log('✅ Token cleared', name: 'API');
     } catch (e) {
       log('⚠️ Failed to clear token: $e', name: 'API');
@@ -79,7 +138,7 @@ class ApiService {
     required String method,
     required String endpoint,
     required int expectedStatusCode,
-    required T Function(Map<String, dynamic>) fromJson,
+    required T Function(dynamic) fromJson,
     Map<String, dynamic>? body,
     String? errorMessage,
     bool requiresAuth = false,
@@ -165,7 +224,7 @@ class ApiService {
         log('✅ Success: ${jsonResponse['message']}', name: 'API');
         return ApiResponse.fromJson(
           jsonResponse,
-          (data) => fromJson(data as Map<String, dynamic>),
+          (data) => fromJson(data),
         );
       } else {
         log('⚠️ Error response: ${jsonResponse['message']}', name: 'API');
@@ -244,6 +303,282 @@ class ApiService {
       errorMessage: 'Failed to create post',
       requiresAuth: true,
     );
+  }
+
+  Future<ApiResponse<Post>> getPost(int id) async {
+    return _makeApiCall<Post>(
+      method: 'GET',
+      endpoint: '${AppConstants.postsEndpoint}/$id',
+      expectedStatusCode: 200,
+      fromJson: (data) => Post.fromJson(data),
+      errorMessage: 'Failed to load post',
+      requiresAuth: true,
+    );
+  }
+
+  Future<ApiResponse<dynamic>> voteOnPost(int postId, String voteType) async {
+    return _makeApiCall<dynamic>(
+      method: 'POST',
+      endpoint: '${AppConstants.postsEndpoint}/$postId/votes',
+      expectedStatusCode: 200,
+      fromJson: (data) => data,
+      body: VoteRequest(type: voteType).toJson(),
+      errorMessage: 'Failed to vote',
+      requiresAuth: true,
+    );
+  }
+
+  Future<ApiResponse<List<Comment>>> getComments(int postId) async {
+    log('📥 Fetching comments for post $postId', name: 'API');
+    
+    try {
+      final url = '${AppConstants.baseUrl}${AppConstants.postsEndpoint}/$postId/comments';
+      log('🌐 GET $url', name: 'API');
+      
+      final response = await http.get(
+        Uri.parse(url),
+        headers: _headers,
+      ).timeout(const Duration(seconds: 15));
+      
+      log('📥 Status: ${response.statusCode}', name: 'API');
+      log('📥 Response: ${response.body}', name: 'API');
+      
+      if (response.statusCode == 200) {
+        final jsonResponse = jsonDecode(response.body) as Map<String, dynamic>;
+        
+        // ALWAYS get the 'data' field and ensure it's a List
+        final data = jsonResponse['data'];
+        if (data == null) {
+          log('❌ No data field in response', name: 'API');
+          return ApiResponse(
+            status: 'error',
+            message: 'No data in response',
+            data: [],
+          );
+        }
+        
+        if (data is! List) {
+          log('❌ data field is not a List, got: ${data.runtimeType}', name: 'API');
+          return ApiResponse(
+            status: 'error',
+            message: 'Invalid response format: data is not a List',
+            data: [],
+          );
+        }
+        
+        final commentsData = data as List;
+        log('📦 Found ${commentsData.length} comments in data list', name: 'API');
+        
+        final comments = commentsData
+            .map((json) => Comment.fromJson(json as Map<String, dynamic>))
+            .toList();
+        
+        log('✅ Successfully parsed ${comments.length} comments', name: 'API');
+        
+        return ApiResponse(
+          status: jsonResponse['status'] as String,
+          message: jsonResponse['message'] as String,
+          data: comments,
+        );
+      } else {
+        final jsonResponse = jsonDecode(response.body) as Map<String, dynamic>;
+        return ApiResponse(
+          status: 'error',
+          message: jsonResponse['message'] ?? 'Failed to load comments',
+          data: [],
+        );
+      }
+    } catch (e, stackTrace) {
+      log('❌ Error loading comments: $e', name: 'API');
+      log('Stack trace: $stackTrace', name: 'API');
+      return ApiResponse(
+        status: 'error',
+        message: 'Error loading comments: $e',
+        data: [],
+      );
+    }
+  }
+
+  Future<ApiResponse<Comment>> createComment(int postId, CommentRequest request) async {
+    log('📝 Creating comment on post $postId: ${request.content}', name: 'API');
+    final response = await _makeApiCall<Comment>(
+      method: 'POST',
+      endpoint: '${AppConstants.postsEndpoint}/$postId/comments',
+      expectedStatusCode: 201,
+      fromJson: (data) => Comment.fromJson(data),
+      body: request.toJson(),
+      errorMessage: 'Failed to create comment',
+      requiresAuth: true,
+    );
+    if (response.isSuccess) {
+      log('✅ Comment created successfully', name: 'API');
+    } else {
+      log('❌ Failed to create comment: ${response.message}', name: 'API');
+    }
+    return response;
+  }
+
+  // Profile APIs
+  Future<ApiResponse<ProfileResponse>> getUserProfile(int userId) async {
+    return _makeApiCall<ProfileResponse>(
+      method: 'GET',
+      endpoint: '/api/users/$userId/profile',
+      expectedStatusCode: 200,
+      fromJson: (data) => ProfileResponse.fromJson(data as Map<String, dynamic>),
+      errorMessage: 'Failed to load profile',
+      requiresAuth: false,
+    );
+  }
+
+  // Relationship APIs
+  Future<ApiResponse<FollowResponse>> followUser(int userId) async {
+    return _makeApiCall<FollowResponse>(
+      method: 'POST',
+      endpoint: '/api/users/$userId/follow',
+      expectedStatusCode: 200,
+      fromJson: (data) => FollowResponse.fromJson(data as Map<String, dynamic>),
+      errorMessage: 'Failed to follow user',
+      requiresAuth: true,
+    );
+  }
+
+  Future<ApiResponse<dynamic>> unfollowUser(int userId) async {
+    return _makeApiCall<dynamic>(
+      method: 'POST',
+      endpoint: '/api/users/$userId/unfollow',
+      expectedStatusCode: 200,
+      fromJson: (data) => data,
+      errorMessage: 'Failed to unfollow user',
+      requiresAuth: true,
+    );
+  }
+
+  Future<ApiResponse<bool>> checkFollowing(int userId) async {
+    final response = await _makeApiCall<dynamic>(
+      method: 'GET',
+      endpoint: '/api/users/$userId/following',
+      expectedStatusCode: 200,
+      fromJson: (data) => data,
+      errorMessage: 'Failed to check following status',
+      requiresAuth: true,
+    );
+
+    if (response.isSuccess && response.data != null) {
+      final isFollowing = response.data['is_following'] as bool? ?? false;
+      return ApiResponse(
+        status: response.status,
+        message: response.message,
+        data: isFollowing,
+      );
+    }
+
+    return ApiResponse(
+      status: response.status,
+      message: response.message,
+      data: false,
+    );
+  }
+
+  Future<ApiResponse<List<Follower>>> getFollowers(int userId) async {
+    try {
+      final url = '${AppConstants.baseUrl}/api/users/$userId/followers';
+      log('🌐 GET $url', name: 'API');
+      
+      final response = await http.get(
+        Uri.parse(url),
+        headers: _headers,
+      ).timeout(const Duration(seconds: 15));
+      
+      log('📥 Status: ${response.statusCode}', name: 'API');
+      
+      if (response.statusCode == 200) {
+        final jsonResponse = jsonDecode(response.body) as Map<String, dynamic>;
+        final data = jsonResponse['data'];
+        
+        if (data is! List) {
+          return ApiResponse(
+            status: 'error',
+            message: 'Invalid response format',
+            data: [],
+          );
+        }
+        
+        final followers = (data as List)
+            .map((json) => Follower.fromJson(json as Map<String, dynamic>))
+            .toList();
+        
+        return ApiResponse(
+          status: jsonResponse['status'] as String,
+          message: jsonResponse['message'] as String,
+          data: followers,
+        );
+      } else {
+        final jsonResponse = jsonDecode(response.body) as Map<String, dynamic>;
+        return ApiResponse(
+          status: 'error',
+          message: jsonResponse['message'] ?? 'Failed to load followers',
+          data: [],
+        );
+      }
+    } catch (e) {
+      log('❌ Error loading followers: $e', name: 'API');
+      return ApiResponse(
+        status: 'error',
+        message: 'Error loading followers: $e',
+        data: [],
+      );
+    }
+  }
+
+  Future<ApiResponse<List<Follower>>> getFollowing(int userId) async {
+    try {
+      final url = '${AppConstants.baseUrl}/api/users/$userId/followings';
+      log('🌐 GET $url', name: 'API');
+      
+      final response = await http.get(
+        Uri.parse(url),
+        headers: _headers,
+      ).timeout(const Duration(seconds: 15));
+      
+      log('📥 Status: ${response.statusCode}', name: 'API');
+      
+      if (response.statusCode == 200) {
+        final jsonResponse = jsonDecode(response.body) as Map<String, dynamic>;
+        final data = jsonResponse['data'];
+        
+        if (data is! List) {
+          return ApiResponse(
+            status: 'error',
+            message: 'Invalid response format',
+            data: [],
+          );
+        }
+        
+        final following = (data as List)
+            .map((json) => Follower.fromJson(json as Map<String, dynamic>))
+            .toList();
+        
+        return ApiResponse(
+          status: jsonResponse['status'] as String,
+          message: jsonResponse['message'] as String,
+          data: following,
+        );
+      } else {
+        final jsonResponse = jsonDecode(response.body) as Map<String, dynamic>;
+        return ApiResponse(
+          status: 'error',
+          message: jsonResponse['message'] ?? 'Failed to load following',
+          data: [],
+        );
+      }
+    } catch (e) {
+      log('❌ Error loading following: $e', name: 'API');
+      return ApiResponse(
+        status: 'error',
+        message: 'Error loading following: $e',
+        data: [],
+      );
+    }
   }
 
   // Helper method to handle HTTP errors

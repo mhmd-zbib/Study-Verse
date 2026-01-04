@@ -4,6 +4,8 @@ import '../models/post.dart';
 import '../models/post_list_response.dart';
 import 'create_post_screen.dart';
 import 'login_screen.dart';
+import 'post_detail_screen.dart';
+import 'profile_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -17,11 +19,27 @@ class _HomeScreenState extends State<HomeScreen> {
   PostListResponse? _postListResponse;
   bool _isLoading = true;
   String? _errorMessage;
+  String _username = '';
+  int? _currentUserId;
 
   @override
   void initState() {
     super.initState();
+    _loadUserProfile();
     _loadPosts();
+  }
+
+  Future<void> _loadUserProfile() async {
+    final username = await _apiService.loadUsername();
+    final userId = await _apiService.loadUserId();
+    // For now, we'll need to get the user ID from storage or decode token
+    // Simplified: assume we store it during login
+    if (mounted) {
+      setState(() {
+        _username = username;
+        _currentUserId = userId;
+      });
+    }
   }
 
   Future<void> _loadPosts() async {
@@ -44,6 +62,13 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _handleVote(int postId, String type) async {
+    final response = await _apiService.voteOnPost(postId, type);
+    if (response.isSuccess) {
+      _loadPosts(); // Reload to update counts
+    }
+  }
+
   Future<void> _handleLogout() async {
     await _apiService.clearAuthToken();
     if (mounted) {
@@ -60,10 +85,72 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: const Text('Study Verse'),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.logout),
-            onPressed: _handleLogout,
-            tooltip: 'Logout',
+          PopupMenuButton<String>(
+            onSelected: (value) {
+              if (value == 'profile') {
+                if (_currentUserId != null) {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => ProfileScreen(userId: _currentUserId!),
+                    ),
+                  );
+                }
+              } else if (value == 'logout') {
+                _handleLogout();
+              }
+            },
+            itemBuilder: (BuildContext context) => [
+              const PopupMenuItem<String>(
+                value: 'profile',
+                child: Row(
+                  children: [
+                    Icon(Icons.person, size: 20),
+                    SizedBox(width: 12),
+                    Text('View Profile'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem<String>(
+                value: 'logout',
+                child: Row(
+                  children: [
+                    Icon(Icons.logout, size: 20),
+                    SizedBox(width: 12),
+                    Text('Logout'),
+                  ],
+                ),
+              ),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_username.isNotEmpty) ...[
+                    Text(
+                      _username,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w500,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  CircleAvatar(
+                    radius: 18,
+                    backgroundColor: Theme.of(context).colorScheme.primary,
+                    child: Text(
+                      _username.isNotEmpty ? _username[0].toUpperCase() : '',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
@@ -123,10 +210,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       onRefresh: _loadPosts,
                       child: ListView.builder(
                         itemCount: _postListResponse!.content.length,
-                        padding: const EdgeInsets.all(8),
                         itemBuilder: (context, index) {
                           final post = _postListResponse!.content[index];
-                          return _PostCard(post: post);
+                          return _RedditPostCard(
+                            post: post,
+                            onVote: (type) => _handleVote(post.id, type),
+                          );
                         },
                       ),
                     ),
@@ -150,162 +239,189 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-class _PostCard extends StatelessWidget {
+class _RedditPostCard extends StatelessWidget {
   final Post post;
+  final Function(String) onVote;
 
-  const _PostCard({required this.post});
+  const _RedditPostCard({required this.post, required this.onVote});
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
+    return InkWell(
+      onTap: () async {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => PostDetailScreen(postId: post.id),
+          ),
+        );
+        // Reload parent to refresh vote/comment counts
+        if (context.mounted) {
+          final homeState = context.findAncestorStateOfType<_HomeScreenState>();
+          homeState?._loadPosts();
+        }
+      },
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: Colors.grey[300]!)),
+          color: Colors.white,
+        ),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // User info
-            Row(
-              children: [
-                CircleAvatar(
-                  child: Text(post.username[0].toUpperCase()),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        post.username,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
+            // Vote section
+            Container(
+              width: 48,
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.arrow_upward, size: 20),
+                    color: Colors.deepOrange,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    onPressed: () => onVote('upvote'),
+                  ),
+                  Text(
+                    '${post.upvotes - post.downvotes}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.arrow_downward, size: 20),
+                    color: Colors.blue,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    onPressed: () => onVote('downvote'),
+                  ),
+                ],
+              ),
+            ),
+
+            // Content
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Posted by
+                    Row(
+                      children: [
+                        GestureDetector(
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => ProfileScreen(userId: post.userId),
+                              ),
+                            );
+                          },
+                          child: Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 8,
+                                child: Text(
+                                  post.username[0].toUpperCase(),
+                                  style: const TextStyle(fontSize: 10),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Posted by u/${post.username}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey[600],
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '• ${post.createdAt}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey[600],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+
+                    // Title
+                    if (post.title != null && post.title!.isNotEmpty)
                       Text(
-                        post.createdAt,
-                        style: TextStyle(
-                          color: Colors.grey[600],
-                          fontSize: 12,
+                        post.title!,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    const SizedBox(height: 4),
+
+                    // Content preview
+                    Text(
+                      post.content,
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Colors.grey[800],
+                      ),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+
+                    // Image preview
+                    if (post.image != null && post.image!.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: Image.network(
+                          post.image!,
+                          height: 120,
+                          width: double.infinity,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Container(
+                            height: 120,
+                            color: Colors.grey[300],
+                            child: const Center(child: Icon(Icons.broken_image)),
+                          ),
                         ),
                       ),
                     ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
 
-            // Post title
-            if (post.title != null && post.title!.isNotEmpty) ...[
-              Text(
-                post.title!,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+                    const SizedBox(height: 8),
+
+                    // Stats
+                    Row(
+                      children: [
+                        Icon(Icons.comment_outlined, size: 16, color: Colors.grey[600]),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${post.comments} Comments',
+                          style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                        ),
+                        const SizedBox(width: 16),
+                        Icon(Icons.share_outlined, size: 16, color: Colors.grey[600]),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Share',
+                          style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 8),
-            ],
-
-            // Post content
-            Text(
-              post.content,
-              style: const TextStyle(fontSize: 14),
-            ),
-
-            // Post image
-            if (post.image != null && post.image!.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.network(
-                  post.image!,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) {
-                    return Container(
-                      height: 100,
-                      color: Colors.grey[300],
-                      child: const Center(
-                        child: Icon(Icons.broken_image),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-
-            const SizedBox(height: 12),
-
-            // Engagement stats
-            Row(
-              children: [
-                _StatChip(
-                  icon: Icons.arrow_upward,
-                  label: post.upvotes.toString(),
-                  color: Colors.green,
-                ),
-                const SizedBox(width: 8),
-                _StatChip(
-                  icon: Icons.arrow_downward,
-                  label: post.downvotes.toString(),
-                  color: Colors.red,
-                ),
-                const SizedBox(width: 8),
-                _StatChip(
-                  icon: Icons.comment,
-                  label: post.comments.toString(),
-                  color: Colors.blue,
-                ),
-                const SizedBox(width: 8),
-                _StatChip(
-                  icon: Icons.share,
-                  label: post.shares.toString(),
-                  color: Colors.orange,
-                ),
-              ],
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _StatChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color color;
-
-  const _StatChip({
-    required this.icon,
-    required this.label,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 16, color: color),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontWeight: FontWeight.bold,
-              fontSize: 12,
-            ),
-          ),
-        ],
       ),
     );
   }

@@ -62,6 +62,8 @@ class _SignupScreenState extends State<SignupScreen> {
         if (response.isSuccess && response.data != null) {
           // Save the token from signup response
           await _apiService.saveAuthToken(response.data!.token);
+          await _apiService.saveUsername(response.data!.username);
+          await _apiService.saveUserId(response.data!.id);
           
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(

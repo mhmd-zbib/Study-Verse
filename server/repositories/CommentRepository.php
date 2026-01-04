@@ -11,6 +11,12 @@ class CommentRepository {
         $content = mysqli_real_escape_string($conn, $content);
         $sql = "INSERT INTO comments (post_id, user_id, content, created_at) VALUES ($post_id, $user_id, '$content', NOW())";
         if (mysqli_query($conn, $sql)) {
+            // Update engagement_stats comment count
+            $updateStats = "INSERT INTO engagement_stats (post_id, comments) 
+                           VALUES ($post_id, 1) 
+                           ON DUPLICATE KEY UPDATE comments = comments + 1";
+            mysqli_query($conn, $updateStats);
+            
             $comment = [
                 'id' => mysqli_insert_id($conn),
                 'post_id' => $post_id,
@@ -26,10 +32,21 @@ class CommentRepository {
     public function list($post_id) {
         global $conn;
         $post_id = intval($post_id);
-        $sql = "SELECT * FROM comments WHERE post_id = $post_id ORDER BY created_at ASC";
+        $sql = "SELECT c.*, u.username, u.email 
+                FROM comments c 
+                JOIN users u ON c.user_id = u.id 
+                WHERE c.post_id = $post_id 
+                ORDER BY c.created_at ASC";
         $result = mysqli_query($conn, $sql);
+        
+        if (!$result) {
+            error_log("CommentRepository::list SQL Error: " . mysqli_error($conn));
+            error_log("SQL: " . $sql);
+        }
+        
         $comments = [];
         while ($row = mysqli_fetch_assoc($result)) {
+            error_log("Comment row: " . json_encode($row));
             $comments[] = $row;
         }
         return new CommentListResponse($comments);
