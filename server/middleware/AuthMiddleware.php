@@ -11,10 +11,26 @@ class AuthMiddleware {
     public function handle() {
         // Get token from Authorization header
         $headers = getallheaders();
-        $token = isset($headers['Authorization']) ? trim(str_replace('Bearer', '', $headers['Authorization'])) : null;
+        
+        // Check for Authorization header (case-insensitive)
+        $authHeader = null;
+        foreach ($headers as $key => $value) {
+            if (strtolower($key) === 'authorization') {
+                $authHeader = $value;
+                break;
+            }
+        }
+        
+        if (!$authHeader) {
+            throw new ErrorHandler('Authorization token missing.', 401);
+        }
+        
+        $token = trim(str_replace('Bearer', '', $authHeader));
+        
         if (!$token) {
             throw new ErrorHandler('Authorization token missing.', 401);
         }
+        
         $user = $this->repo->findByToken($token);
         if ($user === null) {
             throw new ErrorHandler('Invalid or expired token.', 401);
