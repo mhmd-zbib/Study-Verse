@@ -1,9 +1,19 @@
+/// Profile screen.
+/// Displays user profile with posts, followers, and following.
+library;
+
 import 'package:flutter/material.dart';
-import '../models/profile_response.dart';
-import '../models/post.dart';
-import '../models/follower.dart';
-import '../services/api_service.dart';
-import '../models/post_list_response.dart';
+import '../../core/storage/local_storage.dart';
+import '../../features/profile/models/profile.dart';
+import '../../features/profile/models/follower.dart';
+import '../../features/profile/services/profile_service.dart';
+import '../../features/posts/models/post.dart';
+import '../../features/posts/services/post_service.dart';
+import '../../shared/widgets/user_avatar.dart';
+import '../../shared/widgets/loading_indicator.dart';
+import '../../shared/widgets/error_display.dart';
+import '../../shared/widgets/empty_state.dart';
+import '../../shared/utils/snackbar_util.dart';
 import 'post_detail_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -16,25 +26,23 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProviderStateMixin {
-  final _apiService = ApiService();
-  
-  ProfileResponse? _profile;
-  List<Post> _posts = [];
-  bool _isLoadingProfile = true;
-  bool _isLoadingPosts = true;
-  bool _isFollowing = false;
-  bool _isCheckingFollowing = true;
-  String? _error;
+  final _profileService = ProfileService.instance;
+  final _postService = PostService.instance;
   
   late TabController _tabController;
+
+  Profile? _profile;
+  List<Post> _posts = [];
+  bool _isLoading = true;
+  bool _isFollowLoading = false;
+  String? _error;
+  int? _currentUserId;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
-    _loadProfile();
-    _loadUserPosts();
-    _checkFollowingStatus();
+    _tabController = TabController(length: 3, vsync: this);
+    _initialize();
   }
 
   @override
@@ -43,422 +51,390 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     super.dispose();
   }
 
+  Future<void> _initialize() async {
+    _currentUserId = await LocalStorage.getUserId();
+    await _loadProfile();
+  }
+
   Future<void> _loadProfile() async {
-    setState(() => _isLoadingProfile = true);
-    final response = await _apiService.getUserProfile(widget.userId);
-    
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+
+    final profileResult = await _profileService.getProfile(widget.userId);
+    final postsResult = await _postService.getUserPosts(widget.userId);
+
     if (mounted) {
       setState(() {
-        _isLoadingProfile = false;
-        if (response.isSuccess && response.data != null) {
-          _profile = response.data;
+        _isLoading = false;
+        if (profileResult.isSuccess && profileResult.data != null) {
+          _profile = profileResult.data;
+          _posts = postsResult.data?.posts ?? [];
         } else {
-          _error = response.message;
+          _error = profileResult.message;
         }
-      });
-    }
-  }
-
-  Future<void> _loadUserPosts() async {
-    setState(() => _isLoadingPosts = true);
-    final response = await _apiService.getPosts(page: 0, size: 50);
-    
-    if (mounted) {
-      setState(() {
-        _isLoadingPosts = false;
-        if (response.isSuccess && response.data != null) {
-          // Filter posts by this user
-          _posts = response.data!.content.where((post) => post.userId == widget.userId).toList();
-        }
-      });
-    }
-  }
-
-  Future<void> _checkFollowingStatus() async {
-    setState(() => _isCheckingFollowing = true);
-    final response = await _apiService.checkFollowing(widget.userId);
-    
-    if (mounted) {
-      setState(() {
-        _isCheckingFollowing = false;
-        _isFollowing = response.data ?? false;
       });
     }
   }
 
   Future<void> _toggleFollow() async {
-    if (_isFollowing) {
-      final response = await _apiService.unfollowUser(widget.userId);
-      if (response.isSuccess) {
-        setState(() => _isFollowing = false);
-        _loadProfile(); // Refresh follower count
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Unfollowed'), backgroundColor: Colors.orange),
-        );
-      }
-    } else {
-      final response = await _apiService.followUser(widget.userId);
-      if (response.isSuccess) {
-        setState(() => _isFollowing = true);
-        _loadProfile(); // Refresh follower count
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Following!'), backgroundColor: Colors.green),
-        );
-      }
+    if (_profile == null) return;
+
+    setState(() => _isFollowLoading = true);
+
+    final result = _profile!.isFollowing
+        ? await _profileService.unfollow(widget.userId)
+        : await _profileService.follow(widget.userId);
+
+    setState(() => _isFollowLoading = false);
+
+    if (result.isSuccess) {
+      await _loadProfile();
+    } else if (mounted) {
+      SnackbarUtil.showError(context, result.message);
     }
   }
 
-  void _showFollowersList() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => FollowersListScreen(userId: widget.userId, title: 'Followers'),
+  void _showFollowersList() => _showUserList('Followers', true);
+  void _showFollowingList() => _showUserList('Following', false);
+
+  Future<void> _showUserList(String title, bool isFollowers) async {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.6,
+        minChildSize: 0.3,
+        maxChildSize: 0.9,
+        expand: false,
+        builder: (_, controller) => _UserListSheet(
+          title: title,
+          userId: widget.userId,
+          isFollowers: isFollowers,
+          scrollController: controller,
+          onUserTap: (id) {
+            Navigator.pop(ctx);
+            _navigateToProfile(id);
+          },
+        ),
       ),
     );
   }
 
-  void _showFollowingList() {
+  void _navigateToProfile(int userId) {
+    if (userId == widget.userId) return;
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (context) => FollowingListScreen(userId: widget.userId, title: 'Following'),
-      ),
+      MaterialPageRoute(builder: (_) => ProfileScreen(userId: userId)),
     );
   }
+
+  void _navigateToPost(Post post) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => PostDetailScreen(postId: post.id)),
+    );
+  }
+
+  bool get _isOwnProfile => _currentUserId == widget.userId;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_profile?.username ?? 'Profile'),
-      ),
-      body: _isLoadingProfile
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(child: Text(_error!, style: const TextStyle(color: Colors.red)))
-              : _profile == null
-                  ? const Center(child: Text('Profile not found'))
-                  : Column(
-                      children: [
-                        // Profile Header
-                        Container(
-                          color: Colors.white,
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            children: [
-                              // Avatar
-                              CircleAvatar(
-                                radius: 50,
-                                backgroundColor: Theme.of(context).colorScheme.primary,
-                                child: Text(
-                                  _profile!.username[0].toUpperCase(),
-                                  style: const TextStyle(fontSize: 40, color: Colors.white, fontWeight: FontWeight.bold),
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              
-                              // Username
-                              Text(
-                                'u/${_profile!.username}',
-                                style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-                              ),
-                              const SizedBox(height: 8),
-                              
-                              // Bio
-                              if (_profile!.bio != null && _profile!.bio!.isNotEmpty)
-                                Text(
-                                  _profile!.bio!,
-                                  style: TextStyle(color: Colors.grey[700]),
-                                  textAlign: TextAlign.center,
-                                ),
-                              const SizedBox(height: 16),
-                              
-                              // Stats
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                                children: [
-                                  GestureDetector(
-                                    onTap: _showFollowersList,
-                                    child: Column(
-                                      children: [
-                                        Text(
-                                          _profile!.followersCount.toString(),
-                                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                                        ),
-                                        Text(
-                                          'Followers',
-                                          style: TextStyle(color: Colors.grey[600]),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  GestureDetector(
-                                    onTap: _showFollowingList,
-                                    child: Column(
-                                      children: [
-                                        Text(
-                                          _profile!.followingCount.toString(),
-                                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                                        ),
-                                        Text(
-                                          'Following',
-                                          style: TextStyle(color: Colors.grey[600]),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Column(
-                                    children: [
-                                      Text(
-                                        _posts.length.toString(),
-                                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                                      ),
-                                      Text(
-                                        'Posts',
-                                        style: TextStyle(color: Colors.grey[600]),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 16),
-                              
-                              // Follow/Unfollow Button
-                              if (!_isCheckingFollowing)
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: ElevatedButton(
-                                    onPressed: _toggleFollow,
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: _isFollowing ? Colors.grey[300] : Theme.of(context).colorScheme.primary,
-                                      foregroundColor: _isFollowing ? Colors.black : Colors.white,
-                                    ),
-                                    child: Text(_isFollowing ? 'Unfollow' : 'Follow'),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        
-                        const Divider(height: 1),
-                        
-                        // Posts List
-                        Expanded(
-                          child: _isLoadingPosts
-                              ? const Center(child: CircularProgressIndicator())
-                              : _posts.isEmpty
-                                  ? Center(
-                                      child: Text(
-                                        'No posts yet',
-                                        style: TextStyle(color: Colors.grey[600]),
-                                      ),
-                                    )
-                                  : ListView.builder(
-                                      itemCount: _posts.length,
-                                      itemBuilder: (context, index) {
-                                        final post = _posts[index];
-                                        return _PostCard(post: post);
-                                      },
-                                    ),
-                        ),
-                      ],
-                    ),
+      appBar: AppBar(title: Text(_profile?.username ?? 'Profile')),
+      body: _buildBody(),
     );
   }
-}
 
-class _PostCard extends StatelessWidget {
-  final Post post;
+  Widget _buildBody() {
+    if (_isLoading) return const LoadingIndicator();
+    if (_error != null) return ErrorDisplay(message: _error!, onRetry: _loadProfile);
+    if (_profile == null) return const ErrorDisplay(message: 'Profile not found');
 
-  const _PostCard({required this.post});
+    return RefreshIndicator(
+      onRefresh: _loadProfile,
+      child: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(child: _buildProfileHeader()),
+          SliverToBoxAdapter(child: _buildStats()),
+          SliverToBoxAdapter(child: _buildTabBar()),
+          SliverFillRemaining(child: _buildTabContent()),
+        ],
+      ),
+    );
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => PostDetailScreen(postId: post.id),
+  Widget _buildProfileHeader() {
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        children: [
+          UserAvatar(username: _profile!.username, size: 80),
+          const SizedBox(height: 12),
+          Text(
+            _profile!.username,
+            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
           ),
-        );
-      },
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: Colors.grey[300]!)),
-          color: Colors.white,
-        ),
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (post.title != null && post.title!.isNotEmpty) ...[
-              Text(
-                post.title!,
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 8),
-            ],
-            Text(
-              post.content,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-            ),
+          if (_profile!.bio.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Icon(Icons.arrow_upward, size: 16, color: Colors.grey[600]),
-                const SizedBox(width: 4),
-                Text('${post.upvotes - post.downvotes}', style: TextStyle(color: Colors.grey[600])),
-                const SizedBox(width: 16),
-                Icon(Icons.comment, size: 16, color: Colors.grey[600]),
-                const SizedBox(width: 4),
-                Text('${post.comments}', style: TextStyle(color: Colors.grey[600])),
-              ],
+            Text(
+              _profile!.bio,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.grey[600]),
             ),
+          ],
+          const SizedBox(height: 16),
+          if (!_isOwnProfile) _buildFollowButton(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFollowButton() {
+    return SizedBox(
+      width: 150,
+      child: ElevatedButton(
+        onPressed: _isFollowLoading ? null : _toggleFollow,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: _profile!.isFollowing ? Colors.grey[300] : Theme.of(context).primaryColor,
+          foregroundColor: _profile!.isFollowing ? Colors.black : Colors.white,
+        ),
+        child: _isFollowLoading
+            ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+            : Text(_profile!.isFollowing ? 'Unfollow' : 'Follow'),
+      ),
+    );
+  }
+
+  Widget _buildStats() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: [
+        _buildStatItem(_posts.length.toString(), 'Posts', null),
+        _buildStatItem(_profile!.followersCount.toString(), 'Followers', _showFollowersList),
+        _buildStatItem(_profile!.followingCount.toString(), 'Following', _showFollowingList),
+      ],
+    );
+  }
+
+  Widget _buildStatItem(String count, String label, VoidCallback? onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          children: [
+            Text(count, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            Text(label, style: TextStyle(color: Colors.grey[600])),
           ],
         ),
       ),
     );
   }
-}
 
-// Followers List Screen
-class FollowersListScreen extends StatefulWidget {
-  final int userId;
-  final String title;
-
-  const FollowersListScreen({super.key, required this.userId, required this.title});
-
-  @override
-  State<FollowersListScreen> createState() => _FollowersListScreenState();
-}
-
-class _FollowersListScreenState extends State<FollowersListScreen> {
-  final _apiService = ApiService();
-  List<Follower> _followers = [];
-  bool _isLoading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadFollowers();
+  Widget _buildTabBar() {
+    return TabBar(
+      controller: _tabController,
+      tabs: const [
+        Tab(icon: Icon(Icons.grid_on)),
+        Tab(icon: Icon(Icons.list)),
+        Tab(icon: Icon(Icons.info_outline)),
+      ],
+    );
   }
 
-  Future<void> _loadFollowers() async {
-    setState(() => _isLoading = true);
-    final response = await _apiService.getFollowers(widget.userId);
-    
-    if (mounted) {
-      setState(() {
-        _isLoading = false;
-        if (response.isSuccess && response.data != null) {
-          _followers = response.data!;
-        }
-      });
+  Widget _buildTabContent() {
+    return TabBarView(
+      controller: _tabController,
+      children: [
+        _buildPostsGrid(),
+        _buildPostsList(),
+        _buildAboutSection(),
+      ],
+    );
+  }
+
+  Widget _buildPostsGrid() {
+    if (_posts.isEmpty) {
+      return const EmptyState(
+        icon: Icons.photo_library_outlined,
+        title: 'No posts yet',
+        subtitle: 'Posts will appear here',
+      );
     }
+
+    return GridView.builder(
+      padding: const EdgeInsets.all(4),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 4,
+        mainAxisSpacing: 4,
+      ),
+      itemCount: _posts.length,
+      itemBuilder: (_, index) => _buildGridItem(_posts[index]),
+    );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _followers.isEmpty
-              ? Center(child: Text('No ${widget.title.toLowerCase()} yet', style: TextStyle(color: Colors.grey[600])))
-              : ListView.builder(
-                  itemCount: _followers.length,
-                  itemBuilder: (context, index) {
-                    final follower = _followers[index];
-                    return ListTile(
-                      leading: CircleAvatar(
-                        child: Text(follower.username[0].toUpperCase()),
-                      ),
-                      title: Text(follower.username),
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => ProfileScreen(userId: follower.userId),
-                          ),
-                        );
-                      },
-                    );
-                  },
+  Widget _buildGridItem(Post post) {
+    return GestureDetector(
+      onTap: () => _navigateToPost(post),
+      child: Container(
+        color: Colors.grey[200],
+        child: post.hasImage
+            ? Image.network(post.imageUrl!, fit: BoxFit.cover)
+            : Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Text(
+                    post.content,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 10),
+                    textAlign: TextAlign.center,
+                  ),
                 ),
+              ),
+      ),
+    );
+  }
+
+  Widget _buildPostsList() {
+    if (_posts.isEmpty) {
+      return const EmptyState(
+        icon: Icons.article_outlined,
+        title: 'No posts yet',
+        subtitle: 'Posts will appear here',
+      );
+    }
+
+    return ListView.builder(
+      itemCount: _posts.length,
+      itemBuilder: (_, index) => _buildPostListItem(_posts[index]),
+    );
+  }
+
+  Widget _buildPostListItem(Post post) {
+    return ListTile(
+      onTap: () => _navigateToPost(post),
+      leading: post.hasImage
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: Image.network(post.imageUrl!, width: 50, height: 50, fit: BoxFit.cover),
+            )
+          : const Icon(Icons.article),
+      title: Text(post.title ?? post.content, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text('${post.score} votes • ${post.commentCount} comments'),
+    );
+  }
+
+  Widget _buildAboutSection() {
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildAboutItem(Icons.calendar_today, 'Joined', _profile!.createdAt),
+          _buildAboutItem(Icons.email_outlined, 'Email', _profile!.email),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAboutItem(IconData icon, String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Icon(icon, color: Colors.grey[600]),
+          const SizedBox(width: 12),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: TextStyle(color: Colors.grey[600], fontSize: 12)),
+              Text(value),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
 
-// Following List Screen
-class FollowingListScreen extends StatefulWidget {
-  final int userId;
+class _UserListSheet extends StatefulWidget {
   final String title;
+  final int userId;
+  final bool isFollowers;
+  final ScrollController scrollController;
+  final Function(int) onUserTap;
 
-  const FollowingListScreen({super.key, required this.userId, required this.title});
+  const _UserListSheet({
+    required this.title,
+    required this.userId,
+    required this.isFollowers,
+    required this.scrollController,
+    required this.onUserTap,
+  });
 
   @override
-  State<FollowingListScreen> createState() => _FollowingListScreenState();
+  State<_UserListSheet> createState() => _UserListSheetState();
 }
 
-class _FollowingListScreenState extends State<FollowingListScreen> {
-  final _apiService = ApiService();
-  List<Follower> _following = [];
+class _UserListSheetState extends State<_UserListSheet> {
+  final _profileService = ProfileService.instance;
+
+  List<Follower> _users = [];
   bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
-    _loadFollowing();
+    _loadUsers();
   }
 
-  Future<void> _loadFollowing() async {
-    setState(() => _isLoading = true);
-    final response = await _apiService.getFollowing(widget.userId);
-    
+  Future<void> _loadUsers() async {
+    final result = widget.isFollowers
+        ? await _profileService.getFollowers(widget.userId)
+        : await _profileService.getFollowing(widget.userId);
+
     if (mounted) {
       setState(() {
         _isLoading = false;
-        if (response.isSuccess && response.data != null) {
-          _following = response.data!;
-        }
+        _users = result.data ?? [];
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _following.isEmpty
-              ? Center(child: Text('No ${widget.title.toLowerCase()} yet', style: TextStyle(color: Colors.grey[600])))
-              : ListView.builder(
-                  itemCount: _following.length,
-                  itemBuilder: (context, index) {
-                    final user = _following[index];
-                    return ListTile(
-                      leading: CircleAvatar(
-                        child: Text(user.username[0].toUpperCase()),
-                      ),
-                      title: Text(user.username),
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => ProfileScreen(userId: user.userId),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(widget.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: _isLoading
+              ? const LoadingIndicator()
+              : _users.isEmpty
+                  ? Center(child: Text('No ${widget.title.toLowerCase()} yet'))
+                  : ListView.builder(
+                      controller: widget.scrollController,
+                      itemCount: _users.length,
+                      itemBuilder: (_, index) => _buildUserTile(_users[index]),
+                    ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildUserTile(Follower user) {
+    return ListTile(
+      leading: UserAvatar(username: user.username, size: 40),
+      title: Text(user.username),
+      onTap: () => widget.onUserTap(user.id),
     );
   }
 }

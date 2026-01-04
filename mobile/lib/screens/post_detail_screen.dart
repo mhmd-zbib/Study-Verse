@@ -1,10 +1,18 @@
+/// Post detail screen.
+/// Shows full post content with comments and voting.
+library;
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import '../models/post.dart';
-import '../models/comment.dart';
-import '../models/comment_request.dart';
-import '../services/api_service.dart';
-import '../utils/constants.dart';
+import '../../core/storage/local_storage.dart';
+import '../../features/posts/models/post.dart';
+import '../../features/posts/models/comment.dart';
+import '../../features/posts/services/post_service.dart';
+import '../../shared/widgets/user_avatar.dart';
+import '../../shared/widgets/loading_indicator.dart';
+import '../../shared/widgets/error_display.dart';
+import '../../shared/widgets/vote_button.dart';
+import '../../shared/utils/snackbar_util.dart';
+import '../../shared/utils/clipboard_util.dart';
 import 'profile_screen.dart';
 
 class PostDetailScreen extends StatefulWidget {
@@ -17,79 +25,20 @@ class PostDetailScreen extends StatefulWidget {
 }
 
 class _PostDetailScreenState extends State<PostDetailScreen> {
-  final _apiService = ApiService();
+  final _postService = PostService.instance;
   final _commentController = TextEditingController();
-  
+
   Post? _post;
   List<Comment> _comments = [];
-  bool _isLoadingPost = true;
-  bool _isLoadingComments = true;
-  bool _isSubmittingComment = false;
+  bool _isLoading = true;
+  bool _isSubmitting = false;
   String? _error;
+  int? _currentUserId;
 
   @override
   void initState() {
     super.initState();
-    _loadPost();
-    _loadComments();
-  }
-
-  Future<void> _loadComments() async {
-    setState(() => _isLoadingComments = true);
-    final response = await _apiService.getComments(widget.postId);
-    if (response.isSuccess && response.data != null) {
-      setState(() {
-        _comments = List<Comment>.from(response.data as List);
-        _isLoadingComments = false;
-      });
-    } else {
-      setState(() {
-        _comments = [];
-        _isLoadingComments = false;
-      });
-    }
-  }
-
-  void _submitComment() async {
-    if (_commentController.text.trim().isEmpty) return;
-    setState(() => _isSubmittingComment = true);
-    final request = CommentRequest(content: _commentController.text.trim());
-    final response = await _apiService.createComment(widget.postId, request);
-    setState(() => _isSubmittingComment = false);
-    if (mounted) {
-      if (response.isSuccess) {
-        _commentController.clear();
-        _loadComments();
-        _loadPost(); // Reload post to update comment count
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Comment added!'), backgroundColor: Colors.green),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(response.message), backgroundColor: Colors.red),
-        );
-      }
-    }
-  }
-
-  void _vote(String type) async {
-    // Implement voting logic here, e.g., call API and reload post
-    // If not implemented, just reload post for now
-    _loadPost();
-  }
-
-  void _sharePost() async {
-    final url = '${AppConstants.baseUrl}${AppConstants.postsEndpoint}/${widget.postId}';
-    await Clipboard.setData(ClipboardData(text: url));
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Link copied to clipboard: $url'),
-          backgroundColor: Colors.green,
-          duration: const Duration(seconds: 2),
-        ),
-      );
-    }
+    _initialize();
   }
 
   @override
@@ -98,317 +47,329 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
     super.dispose();
   }
 
+  Future<void> _initialize() async {
+    _currentUserId = await LocalStorage.getUserId();
+    await _loadPost();
+  }
+
   Future<void> _loadPost() async {
-    setState(() => _isLoadingPost = true);
-    final response = await _apiService.getPost(widget.postId);
-    if (response.isSuccess && response.data != null) {
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+
+    final postResult = await _postService.getPost(widget.postId);
+    final commentsResult = await _postService.getComments(widget.postId);
+
+    if (mounted) {
       setState(() {
-        _post = response.data;
-        _isLoadingPost = false;
-        _error = null;
-      });
-    } else {
-      setState(() {
-        _error = response.message;
-        _isLoadingPost = false;
+        _isLoading = false;
+        if (postResult.isSuccess && postResult.data != null) {
+          _post = postResult.data;
+          _comments = commentsResult.data ?? [];
+        } else {
+          _error = postResult.message;
+        }
       });
     }
+  }
+
+  Future<void> _handleVote(bool isUpvote) async {
+    if (_post == null) return;
+
+    final result = isUpvote
+        ? await _postService.upvotePost(_post!.id)
+        : await _postService.downvotePost(_post!.id);
+
+    if (result.isSuccess) {
+      await _refreshPost();
+    } else if (mounted) {
+      SnackbarUtil.showError(context, result.message);
+    }
+  }
+
+  Future<void> _refreshPost() async {
+    final result = await _postService.getPost(widget.postId);
+    if (result.isSuccess && result.data != null && mounted) {
+      setState(() => _post = result.data);
+    }
+  }
+
+  Future<void> _submitComment() async {
+    final content = _commentController.text.trim();
+    if (content.isEmpty) return;
+
+    setState(() => _isSubmitting = true);
+
+    final result = await _postService.addComment(widget.postId, content);
+
+    setState(() => _isSubmitting = false);
+
+    if (result.isSuccess) {
+      _commentController.clear();
+      await _loadComments();
+      if (mounted) SnackbarUtil.showSuccess(context, 'Comment added');
+    } else if (mounted) {
+      SnackbarUtil.showError(context, result.message);
+    }
+  }
+
+  Future<void> _loadComments() async {
+    final result = await _postService.getComments(widget.postId);
+    if (result.isSuccess && mounted) {
+      setState(() => _comments = result.data ?? []);
+    }
+  }
+
+  Future<void> _deletePost() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Post'),
+        content: const Text('Are you sure you want to delete this post?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    final result = await _postService.deletePost(widget.postId);
+    if (result.isSuccess && mounted) {
+      SnackbarUtil.showSuccess(context, 'Post deleted');
+      Navigator.pop(context);
+    } else if (mounted) {
+      SnackbarUtil.showError(context, result.message);
+    }
+  }
+
+  void _sharePost() {
+    final url = _postService.getShareUrl(widget.postId);
+    ClipboardUtil.copyToClipboard(context, url, 'Post link copied!');
+  }
+
+  void _navigateToProfile(int userId) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => ProfileScreen(userId: userId)),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Post'),
-      ),
-      body: _isLoadingPost
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(child: Text(_error!, style: const TextStyle(color: Colors.red)))
-              : _post == null
-                  ? const Center(child: Text('Post not found'))
-                  : ListView(
-                      children: [
-                        // Post content
-                        Container(
-                          color: Colors.white,
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              // User info
-                              GestureDetector(
-                                onTap: () {
-                                  Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (context) => ProfileScreen(userId: _post!.userId),
-                                    ),
-                                  );
-                                },
-                                child: Row(
-                                  children: [
-                                    CircleAvatar(
-                                      child: Text(_post!.username[0].toUpperCase()),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            _post!.username,
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                              decoration: TextDecoration.underline,
-                                            ),
-                                          ),
-                                          Text(
-                                            _post!.createdAt,
-                                            style: TextStyle(color: Colors.grey[600], fontSize: 12),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              // Title
-                              if (_post!.title != null && _post!.title!.isNotEmpty) ...[
-                                Text(
-                                  _post!.title!,
-                                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                                ),
-                                const SizedBox(height: 8),
-                              ],
-                              // Content
-                              Text(_post!.content, style: const TextStyle(fontSize: 16)),
-                              // Image
-                              if (_post!.image != null && _post!.image!.isNotEmpty) ...[
-                                const SizedBox(height: 12),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Image.network(
-                                    _post!.image!,
-                                    width: double.infinity,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, __, ___) => Container(
-                                      height: 100,
-                                      color: Colors.grey[300],
-                                      child: const Center(child: Icon(Icons.broken_image)),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 16),
-                              // Voting and stats
-                              Row(
-                                children: [
-                                  _VoteButton(
-                                    icon: Icons.arrow_upward,
-                                    count: _post!.upvotes,
-                                    color: Colors.deepOrange,
-                                    onTap: () => _vote('upvote'),
-                                  ),
-                                  const SizedBox(width: 16),
-                                  _VoteButton(
-                                    icon: Icons.arrow_downward,
-                                    count: _post!.downvotes,
-                                    color: Colors.blue,
-                                    onTap: () => _vote('downvote'),
-                                  ),
-                                  const SizedBox(width: 24),
-                                  Icon(Icons.comment, size: 20, color: Colors.grey[600]),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '${_post!.comments}',
-                                    style: TextStyle(color: Colors.grey[600]),
-                                  ),
-                                  const SizedBox(width: 16),
-                                  GestureDetector(
-                                    onTap: () => _sharePost(),
-                                    child: Row(
-                                      children: [
-                                        Icon(Icons.share, size: 20, color: Colors.grey[600]),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          '${_post!.shares}',
-                                          style: TextStyle(color: Colors.grey[600]),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Divider(height: 8, thickness: 8),
-                        // Add comment section
-                        Container(
-                          color: Colors.white,
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Add a comment',
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                              ),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: TextField(
-                                      controller: _commentController,
-                                      decoration: const InputDecoration(
-                                        hintText: 'What are your thoughts?',
-                                        border: OutlineInputBorder(),
-                                      ),
-                                      maxLines: 3,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: ElevatedButton(
-                                  onPressed: _isSubmittingComment ? null : _submitComment,
-                                  child: _isSubmittingComment
-                                      ? const SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(strokeWidth: 2),
-                                        )
-                                      : const Text('Comment'),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Divider(height: 8, thickness: 8),
-                        // Comments section
-                        Container(
-                          color: Colors.white,
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Comments (${_comments.length})',
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              _isLoadingComments
-                                  ? const Center(child: CircularProgressIndicator())
-                                  : _comments.isEmpty
-                                      ? Center(
-                                          child: Text(
-                                            'No comments yet',
-                                            style: TextStyle(color: Colors.grey[600]),
-                                          ),
-                                        )
-                                      : Column(
-                                          children: _comments.map((comment) {
-                                            return Padding(
-                                              padding: const EdgeInsets.only(bottom: 16),
-                                              child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                  Row(
-                                                    children: [
-                                                      GestureDetector(
-                                                        onTap: () {
-                                                          Navigator.push(
-                                                            context,
-                                                            MaterialPageRoute(
-                                                              builder: (context) => ProfileScreen(userId: comment.userId),
-                                                            ),
-                                                          );
-                                                        },
-                                                        child: Row(
-                                                          children: [
-                                                            CircleAvatar(
-                                                              radius: 16,
-                                                              child: Text(
-                                                                (comment.username != null && comment.username!.isNotEmpty)
-                                                                    ? comment.username![0].toUpperCase()
-                                                                    : 'U',
-                                                              ),
-                                                            ),
-                                                            const SizedBox(width: 8),
-                                                            Text(
-                                                              comment.username ?? 'User ${comment.userId}',
-                                                              style: const TextStyle(
-                                                                fontWeight: FontWeight.bold,
-                                                                decoration: TextDecoration.underline,
-                                                              ),
-                                                            ),
-                                                          ],
-                                                        ),
-                                                      ),
-                                                      const SizedBox(width: 8),
-                                                      Text(
-                                                        comment.createdAt,
-                                                        style: TextStyle(
-                                                          color: Colors.grey[600],
-                                                          fontSize: 12,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                  const SizedBox(height: 8),
-                                                  Text(comment.content),
-                                                  const Divider(),
-                                                ],
-                                              ),
-                                            );
-                                          }).toList(),
-                                        ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
+      appBar: _buildAppBar(),
+      body: _buildBody(),
     );
   }
-}
 
-class _VoteButton extends StatelessWidget {
-  final IconData icon;
-  final int count;
-  final Color color;
-  final VoidCallback onTap;
+  PreferredSizeWidget _buildAppBar() {
+    return AppBar(
+      title: const Text('Post'),
+      actions: [
+        IconButton(icon: const Icon(Icons.share), onPressed: _sharePost),
+        if (_post != null && _post!.userId == _currentUserId)
+          IconButton(icon: const Icon(Icons.delete), onPressed: _deletePost),
+      ],
+    );
+  }
 
-  const _VoteButton({
-    required this.icon,
-    required this.count,
-    required this.color,
-    required this.onTap,
-  });
+  Widget _buildBody() {
+    if (_isLoading) return const LoadingIndicator();
+    if (_error != null) return ErrorDisplay(message: _error!, onRetry: _loadPost);
+    if (_post == null) return const ErrorDisplay(message: 'Post not found');
 
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(4),
+    return Column(
+      children: [
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _loadPost,
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildPostContent(),
+                  const Divider(height: 32),
+                  _buildCommentsSection(),
+                ],
+              ),
+            ),
+          ),
+        ),
+        _buildCommentInput(),
+      ],
+    );
+  }
+
+  Widget _buildPostContent() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildPostHeader(),
+        if (_post!.hasTitle) ...[
+          const SizedBox(height: 12),
+          Text(
+            _post!.title!,
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          ),
+        ],
+        const SizedBox(height: 12),
+        Text(_post!.content, style: const TextStyle(fontSize: 16)),
+        if (_post!.hasImage) ...[
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.network(
+              _post!.imageUrl!,
+              width: double.infinity,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) => Container(
+                height: 150,
+                color: Colors.grey[200],
+                child: const Icon(Icons.broken_image, size: 48),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 16),
+        _buildVotingRow(),
+      ],
+    );
+  }
+
+  Widget _buildPostHeader() {
+    return GestureDetector(
+      onTap: () => _navigateToProfile(_post!.userId),
+      child: Row(
+        children: [
+          UserAvatar(username: _post!.username, size: 40),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_post!.username, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                Text(_post!.timeAgo, style: TextStyle(color: Colors.grey[600])),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVotingRow() {
+    return Row(
+      children: [
+        VoteButton(
+          icon: Icons.arrow_upward,
+          count: _post!.upvotes,
+          isActive: _post!.userVote == 1,
+          activeColor: Colors.orange,
+          onPressed: () => _handleVote(true),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          _post!.score.toString(),
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(width: 8),
+        VoteButton(
+          icon: Icons.arrow_downward,
+          count: _post!.downvotes,
+          isActive: _post!.userVote == -1,
+          activeColor: Colors.blue,
+          onPressed: () => _handleVote(false),
+        ),
+        const Spacer(),
+        Icon(Icons.comment_outlined, color: Colors.grey[600]),
+        const SizedBox(width: 4),
+        Text('${_comments.length}', style: TextStyle(color: Colors.grey[600])),
+      ],
+    );
+  }
+
+  Widget _buildCommentsSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Comments (${_comments.length})',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 12),
+        if (_comments.isEmpty)
+          Center(
+            child: Text('No comments yet', style: TextStyle(color: Colors.grey[600])),
+          )
+        else
+          ..._comments.map(_buildCommentCard),
+      ],
+    );
+  }
+
+  Widget _buildCommentCard(Comment comment) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            GestureDetector(
+              onTap: () => _navigateToProfile(comment.userId),
+              child: Row(
+                children: [
+                  UserAvatar(username: comment.username, size: 28),
+                  const SizedBox(width: 8),
+                  Text(comment.username, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  const Spacer(),
+                  Text(comment.timeAgo, style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(comment.content),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCommentInput() {
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardColor,
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 4, offset: const Offset(0, -2))],
+      ),
+      child: SafeArea(
         child: Row(
           children: [
-            Icon(icon, size: 20, color: color),
-            const SizedBox(width: 4),
-            Text(
-              count.toString(),
-              style: TextStyle(
-                color: color,
-                fontWeight: FontWeight.bold,
+            Expanded(
+              child: TextField(
+                controller: _commentController,
+                decoration: InputDecoration(
+                  hintText: 'Add a comment...',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                ),
+                maxLines: null,
               ),
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              onPressed: _isSubmitting ? null : _submitComment,
+              icon: _isSubmitting
+                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.send),
             ),
           ],
         ),

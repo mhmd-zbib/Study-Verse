@@ -1,27 +1,15 @@
+/// Application entry point.
+/// Initializes the app and handles authentication state.
+library;
+
 import 'package:flutter/material.dart';
-import 'dart:async';
+import 'core/config/app_theme.dart';
+import 'core/storage/local_storage.dart';
 import 'screens/login_screen.dart';
 import 'screens/home_screen.dart';
-import 'services/api_service.dart';
-import 'utils/error_logger.dart';
 
 void main() {
-  // Catch all Flutter framework errors
-  FlutterError.onError = (FlutterErrorDetails details) {
-    ErrorLogger.logError(
-      details.exception,
-      stackTrace: details.stack,
-      context: 'Flutter',
-    );
-  };
-
-  // Catch all async errors
-  runZonedGuarded(
-    () => runApp(const MainApp()),
-    (error, stackTrace) {
-      ErrorLogger.logError(error, stackTrace: stackTrace, context: 'Async');
-    },
-  );
+  runApp(const MainApp());
 }
 
 class MainApp extends StatelessWidget {
@@ -32,10 +20,7 @@ class MainApp extends StatelessWidget {
     return MaterialApp(
       title: 'Study Verse',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
-        useMaterial3: true,
-      ),
+      theme: AppTheme.light,
       home: const AuthCheck(),
     );
   }
@@ -49,8 +34,8 @@ class AuthCheck extends StatefulWidget {
 }
 
 class _AuthCheckState extends State<AuthCheck> {
-  final _apiService = ApiService();
   bool _isChecking = true;
+  bool _isAuthenticated = false;
 
   @override
   void initState() {
@@ -59,25 +44,24 @@ class _AuthCheckState extends State<AuthCheck> {
   }
 
   Future<void> _checkAuth() async {
-    await _apiService.loadAuthToken();
+    final token = await LocalStorage.getToken();
     
-    setState(() {
-      _isChecking = false;
-    });
+    if (mounted) {
+      setState(() {
+        _isChecking = false;
+        _isAuthenticated = token != null && token.isNotEmpty;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     if (_isChecking) {
       return const Scaffold(
-        body: Center(
-          child: CircularProgressIndicator(),
-        ),
+        body: Center(child: CircularProgressIndicator()),
       );
     }
 
-    return _apiService.isAuthenticated 
-        ? const HomeScreen() 
-        : const LoginScreen();
+    return _isAuthenticated ? const HomeScreen() : const LoginScreen();
   }
 }

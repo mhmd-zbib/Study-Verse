@@ -1,12 +1,21 @@
+/// Home screen.
+/// Displays the main post feed with voting and navigation.
+library;
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import '../services/api_service.dart';
-import '../models/post.dart';
-import '../models/post_list_response.dart';
-import '../utils/constants.dart';
-import 'create_post_screen.dart';
+import '../../core/storage/local_storage.dart';
+import '../../features/posts/models/post.dart';
+import '../../features/posts/services/post_service.dart';
+import '../../shared/widgets/user_avatar.dart';
+import '../../shared/widgets/loading_indicator.dart';
+import '../../shared/widgets/error_display.dart';
+import '../../shared/widgets/empty_state.dart';
+import '../../shared/widgets/vote_button.dart';
+import '../../shared/utils/snackbar_util.dart';
+import '../../shared/utils/clipboard_util.dart';
 import 'login_screen.dart';
 import 'post_detail_screen.dart';
+import 'create_post_screen.dart';
 import 'profile_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -17,80 +26,140 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  final _apiService = ApiService();
-  PostListResponse? _postListResponse;
+  final _postService = PostService.instance;
+  final _scrollController = ScrollController();
+
+  List<Post> _posts = [];
   bool _isLoading = true;
-  String? _errorMessage;
-  String _username = '';
+  bool _isLoadingMore = false;
+  bool _hasMore = true;
+  String? _error;
+  int _currentPage = 1;
   int? _currentUserId;
 
   @override
   void initState() {
     super.initState();
-    _loadUserProfile();
-    _loadPosts();
+    _initialize();
   }
 
-  Future<void> _loadUserProfile() async {
-    final username = await _apiService.loadUsername();
-    final userId = await _apiService.loadUserId();
-    // For now, we'll need to get the user ID from storage or decode token
-    // Simplified: assume we store it during login
-    if (mounted) {
-      setState(() {
-        _username = username;
-        _currentUserId = userId;
-      });
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _initialize() async {
+    _currentUserId = await LocalStorage.getUserId();
+    _scrollController.addListener(_onScroll);
+    await _loadPosts();
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 200) {
+      _loadMorePosts();
     }
   }
 
   Future<void> _loadPosts() async {
     setState(() {
       _isLoading = true;
-      _errorMessage = null;
+      _error = null;
     });
 
-    final response = await _apiService.getPosts(page: 0, size: 20);
+    final result = await _postService.getPosts(page: 1);
 
     if (mounted) {
       setState(() {
         _isLoading = false;
-        if (response.isSuccess && response.data != null) {
-          _postListResponse = response.data;
+        if (result.isSuccess && result.data != null) {
+          _posts = result.data!.posts;
+          _currentPage = 1;
+          _hasMore = result.data!.posts.length >= 10;
         } else {
-          _errorMessage = response.message;
+          _error = result.message;
         }
       });
     }
   }
 
-  Future<void> _handleVote(int postId, String type) async {
-    final response = await _apiService.voteOnPost(postId, type);
-    if (response.isSuccess) {
-      _loadPosts(); // Reload to update counts
+  Future<void> _loadMorePosts() async {
+    if (_isLoadingMore || !_hasMore) return;
+
+    setState(() => _isLoadingMore = true);
+
+    final result = await _postService.getPosts(page: _currentPage + 1);
+
+    if (mounted) {
+      setState(() {
+        _isLoadingMore = false;
+        if (result.isSuccess && result.data != null) {
+          _posts.addAll(result.data!.posts);
+          _currentPage++;
+          _hasMore = result.data!.posts.length >= 10;
+        }
+      });
     }
   }
 
-  Future<void> _handleLogout() async {
-    await _apiService.clearAuthToken();
-    if (mounted) {
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (context) => const LoginScreen()),
-        (route) => false,
+  Future<void> _handleVote(Post post, bool isUpvote) async {
+    final result = isUpvote
+        ? await _postService.upvotePost(post.id)
+        : await _postService.downvotePost(post.id);
+
+    if (result.isSuccess) {
+      await _refreshPost(post.id);
+    } else if (mounted) {
+      SnackbarUtil.showError(context, result.message);
+    }
+  }
+
+  Future<void> _refreshPost(int postId) async {
+    final result = await _postService.getPost(postId);
+    if (result.isSuccess && result.data != null && mounted) {
+      setState(() {
+        final index = _posts.indexWhere((p) => p.id == postId);
+        if (index != -1) _posts[index] = result.data!;
+      });
+    }
+  }
+
+  void _sharePost(Post post) {
+    final url = _postService.getShareUrl(post.id);
+    ClipboardUtil.copyToClipboard(context, url, 'Post link copied!');
+  }
+
+  void _navigateToProfile() {
+    if (_currentUserId != null) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => ProfileScreen(userId: _currentUserId!)),
       );
     }
   }
 
-  void _sharePost(int postId) async {
-    final url = '${AppConstants.baseUrl}${AppConstants.postsEndpoint}/$postId';
-    await Clipboard.setData(ClipboardData(text: url));
+  void _navigateToPostDetail(Post post) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => PostDetailScreen(postId: post.id)),
+    ).then((_) => _refreshPost(post.id));
+  }
+
+  void _navigateToCreatePost() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const CreatePostScreen()),
+    ).then((created) {
+      if (created == true) _loadPosts();
+    });
+  }
+
+  Future<void> _handleLogout() async {
+    await LocalStorage.clear();
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Link copied to clipboard: $url'),
-          backgroundColor: Colors.green,
-          duration: const Duration(seconds: 2),
-        ),
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
       );
     }
   }
@@ -98,360 +167,175 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Study Verse'),
-        actions: [
-          PopupMenuButton<String>(
-            onSelected: (value) {
-              if (value == 'profile') {
-                if (_currentUserId != null) {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => ProfileScreen(userId: _currentUserId!),
-                    ),
-                  );
-                }
-              } else if (value == 'logout') {
-                _handleLogout();
-              }
-            },
-            itemBuilder: (BuildContext context) => [
-              const PopupMenuItem<String>(
-                value: 'profile',
-                child: Row(
-                  children: [
-                    Icon(Icons.person, size: 20),
-                    SizedBox(width: 12),
-                    Text('View Profile'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem<String>(
-                value: 'logout',
-                child: Row(
-                  children: [
-                    Icon(Icons.logout, size: 20),
-                    SizedBox(width: 12),
-                    Text('Logout'),
-                  ],
-                ),
-              ),
-            ],
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_username.isNotEmpty) ...[
-                    Text(
-                      _username,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w500,
-                        fontSize: 14,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  CircleAvatar(
-                    radius: 18,
-                    backgroundColor: Theme.of(context).colorScheme.primary,
-                    child: Text(
-                      _username.isNotEmpty ? _username[0].toUpperCase() : '',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _errorMessage != null
-              ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.error_outline,
-                        size: 64,
-                        color: Colors.red[300],
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        _errorMessage!,
-                        style: TextStyle(color: Colors.red[700]),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 16),
-                      ElevatedButton(
-                        onPressed: _loadPosts,
-                        child: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                )
-              : _postListResponse == null || _postListResponse!.content.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.post_add,
-                            size: 64,
-                            color: Colors.grey[400],
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            'No posts yet',
-                            style: TextStyle(
-                              fontSize: 18,
-                              color: Colors.grey[600],
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Be the first to create a post!',
-                            style: TextStyle(color: Colors.grey[500]),
-                          ),
-                        ],
-                      ),
-                    )
-                  : RefreshIndicator(
-                      onRefresh: _loadPosts,
-                      child: ListView.builder(
-                        itemCount: _postListResponse!.content.length,
-                        itemBuilder: (context, index) {
-                          final post = _postListResponse!.content[index];
-                          return _RedditPostCard(
-                            post: post,
-                            onVote: (type) => _handleVote(post.id, type),
-                            onShare: _sharePost,
-                          );
-                        },
-                      ),
-                    ),
+      appBar: _buildAppBar(),
+      body: _buildBody(),
       floatingActionButton: FloatingActionButton(
-        onPressed: () async {
-          final result = await Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => const CreatePostScreen(),
-            ),
-          );
-          
-          // Refresh posts if a post was created
-          if (result == true) {
-            _loadPosts();
-          }
-        },
+        onPressed: _navigateToCreatePost,
         child: const Icon(Icons.add),
       ),
     );
   }
-}
 
-class _RedditPostCard extends StatelessWidget {
-  final Post post;
-  final Function(String) onVote;
-  final Function(int) onShare;
+  PreferredSizeWidget _buildAppBar() {
+    return AppBar(
+      title: const Text('Study Verse'),
+      actions: [
+        IconButton(icon: const Icon(Icons.person), onPressed: _navigateToProfile),
+        IconButton(icon: const Icon(Icons.logout), onPressed: _handleLogout),
+      ],
+    );
+  }
 
-  const _RedditPostCard({
-    required this.post,
-    required this.onVote,
-    required this.onShare,
-  });
+  Widget _buildBody() {
+    if (_isLoading) return const LoadingIndicator();
+    if (_error != null) return ErrorDisplay(message: _error!, onRetry: _loadPosts);
+    if (_posts.isEmpty) {
+      return EmptyState(
+        icon: Icons.article_outlined,
+        title: 'No posts yet',
+        subtitle: 'Be the first to share something!',
+        actionLabel: 'Create Post',
+        onAction: _navigateToCreatePost,
+      );
+    }
 
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: () async {
-        await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => PostDetailScreen(postId: post.id),
+    return RefreshIndicator(
+      onRefresh: _loadPosts,
+      child: ListView.builder(
+        controller: _scrollController,
+        itemCount: _posts.length + (_isLoadingMore ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (index == _posts.length) {
+            return const Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(child: CircularProgressIndicator()),
+            );
+          }
+          return _buildPostCard(_posts[index]);
+        },
+      ),
+    );
+  }
+
+  Widget _buildPostCard(Post post) {
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: InkWell(
+        onTap: () => _navigateToPostDetail(post),
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildPostHeader(post),
+              if (post.hasTitle) ...[
+                const SizedBox(height: 8),
+                _buildPostTitle(post),
+              ],
+              const SizedBox(height: 8),
+              _buildPostContent(post),
+              if (post.hasImage) ...[
+                const SizedBox(height: 8),
+                _buildPostImage(post),
+              ],
+              const SizedBox(height: 12),
+              _buildPostActions(post),
+            ],
           ),
-        );
-        // Reload parent to refresh vote/comment counts
-        if (context.mounted) {
-          final homeState = context.findAncestorStateOfType<_HomeScreenState>();
-          homeState?._loadPosts();
-        }
-      },
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: Colors.grey[300]!)),
-          color: Colors.white,
-        ),
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Vote section
-            Container(
-              width: 48,
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.arrow_upward, size: 20),
-                    color: Colors.deepOrange,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    onPressed: () => onVote('upvote'),
-                  ),
-                  Text(
-                    '${post.upvotes - post.downvotes}',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.arrow_downward, size: 20),
-                    color: Colors.blue,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    onPressed: () => onVote('downvote'),
-                  ),
-                ],
-              ),
-            ),
-
-            // Content
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Posted by
-                    Row(
-                      children: [
-                        GestureDetector(
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => ProfileScreen(userId: post.userId),
-                              ),
-                            );
-                          },
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 8,
-                                child: Text(
-                                  post.username[0].toUpperCase(),
-                                  style: const TextStyle(fontSize: 10),
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Posted by u/${post.username}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey[600],
-                                  decoration: TextDecoration.underline,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '• ${post.createdAt}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey[600],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-
-                    // Title
-                    if (post.title != null && post.title!.isNotEmpty)
-                      Text(
-                        post.title!,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    const SizedBox(height: 4),
-
-                    // Content preview
-                    Text(
-                      post.content,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Colors.grey[800],
-                      ),
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-
-                    // Image preview
-                    if (post.image != null && post.image!.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: Image.network(
-                          post.image!,
-                          height: 120,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
-                            height: 120,
-                            color: Colors.grey[300],
-                            child: const Center(child: Icon(Icons.broken_image)),
-                          ),
-                        ),
-                      ),
-                    ],
-
-                    const SizedBox(height: 8),
-
-                    // Stats
-                    Row(
-                      children: [
-                        Icon(Icons.comment_outlined, size: 16, color: Colors.grey[600]),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${post.comments} Comments',
-                          style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                        ),
-                        const SizedBox(width: 16),
-                        GestureDetector(
-                          onTap: () => onShare(post.id),
-                          child: Row(
-                            children: [
-                              Icon(Icons.share_outlined, size: 16, color: Colors.grey[600]),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Share',
-                                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
         ),
       ),
+    );
+  }
+
+  Widget _buildPostHeader(Post post) {
+    return Row(
+      children: [
+        UserAvatar(username: post.username, size: 32),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(post.username, style: const TextStyle(fontWeight: FontWeight.bold)),
+              Text(post.timeAgo, style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPostTitle(Post post) {
+    return Text(
+      post.title!,
+      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+    );
+  }
+
+  Widget _buildPostContent(Post post) {
+    return Text(
+      post.content,
+      maxLines: 4,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
+  Widget _buildPostImage(Post post) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: Image.network(
+        post.imageUrl!,
+        width: double.infinity,
+        height: 200,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => Container(
+          height: 100,
+          color: Colors.grey[200],
+          child: const Icon(Icons.broken_image),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPostActions(Post post) {
+    return Row(
+      children: [
+        VoteButton(
+          icon: Icons.arrow_upward,
+          count: post.upvotes,
+          isActive: post.userVote == 1,
+          activeColor: Colors.orange,
+          onPressed: () => _handleVote(post, true),
+        ),
+        const SizedBox(width: 4),
+        Text(post.score.toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(width: 4),
+        VoteButton(
+          icon: Icons.arrow_downward,
+          count: post.downvotes,
+          isActive: post.userVote == -1,
+          activeColor: Colors.blue,
+          onPressed: () => _handleVote(post, false),
+        ),
+        const SizedBox(width: 16),
+        _buildActionButton(Icons.comment_outlined, post.commentCount.toString()),
+        const Spacer(),
+        IconButton(
+          icon: const Icon(Icons.share_outlined, size: 20),
+          onPressed: () => _sharePost(post),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildActionButton(IconData icon, String label) {
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: Colors.grey[600]),
+        const SizedBox(width: 4),
+        Text(label, style: TextStyle(color: Colors.grey[600])),
+      ],
     );
   }
 }

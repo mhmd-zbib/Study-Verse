@@ -1,6 +1,11 @@
+/// Create post screen.
+/// Allows users to create new posts with title, content, and images.
+library;
+
 import 'package:flutter/material.dart';
-import '../services/api_service.dart';
-import '../models/post_create_request.dart';
+import '../features/posts/services/post_service.dart';
+import '../features/posts/models/post_type.dart';
+import '../shared/utils/snackbar_util.dart';
 
 class CreatePostScreen extends StatefulWidget {
   const CreatePostScreen({super.key});
@@ -11,80 +16,43 @@ class CreatePostScreen extends StatefulWidget {
 
 class _CreatePostScreenState extends State<CreatePostScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _contentController = TextEditingController();
   final _titleController = TextEditingController();
-  final _imageController = TextEditingController();
-  final _apiService = ApiService();
-  
-  String _selectedType = 'Computer Science';
-  bool _isLoading = false;
-  
-  final List<String> _allowedTypes = [
-    'Computer Science',
-    'Mathematics',
-    'Physics',
-    'Chemistry',
-    'Biology',
-    'Engineering',
-    'Business',
-    'Psychology',
-    'History',
-    'Literature',
-  ];
+  final _contentController = TextEditingController();
+  final _imageUrlController = TextEditingController();
+  final _postService = PostService.instance;
+
+  bool _isSubmitting = false;
+  PostType _selectedType = PostType.computerScience;
 
   @override
   void dispose() {
-    _contentController.dispose();
     _titleController.dispose();
-    _imageController.dispose();
+    _contentController.dispose();
+    _imageUrlController.dispose();
     super.dispose();
   }
 
-  Future<void> _createPost() async {
-    if (_formKey.currentState!.validate()) {
-      setState(() => _isLoading = true);
+  Future<void> _handleSubmit() async {
+    if (!_formKey.currentState!.validate()) return;
 
-      try {
-        final request = PostCreateRequest(
-          title: _titleController.text.trim(),
-          content: _contentController.text.trim(),
-          image: _imageController.text.trim().isEmpty ? null : _imageController.text.trim(),
-          type: _selectedType,
-        );
+    setState(() => _isSubmitting = true);
 
-        final response = await _apiService.createPost(request);
+    final result = await _postService.createPost(
+      title: _titleController.text.trim().isEmpty ? null : _titleController.text.trim(),
+      content: _contentController.text.trim(),
+      type: _selectedType,
+      imageUrl: _imageUrlController.text.trim().isEmpty ? null : _imageUrlController.text.trim(),
+    );
 
-        setState(() => _isLoading = false);
+    setState(() => _isSubmitting = false);
 
-        if (!mounted) return;
+    if (!mounted) return;
 
-        if (response.isSuccess) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Post created successfully!'),
-              backgroundColor: Colors.green,
-            ),
-          );
-          Navigator.pop(context, true); // Return true to refresh posts
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(response.message),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
-      } catch (e) {
-        setState(() => _isLoading = false);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Error: ${e.toString()}'),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
-      }
+    if (result.isSuccess) {
+      SnackbarUtil.showSuccess(context, 'Post created!');
+      Navigator.pop(context, true);
+    } else {
+      SnackbarUtil.showError(context, result.message);
     }
   }
 
@@ -95,159 +63,126 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         title: const Text('Create Post'),
         actions: [
           TextButton(
-            onPressed: _isLoading ? null : _createPost,
-            child: _isLoading
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(
-                    'Post',
-                    style: TextStyle(
-                      color: Theme.of(context).primaryColor,
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
+            onPressed: _isSubmitting ? null : _handleSubmit,
+            child: _isSubmitting
+                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Text('Post'),
           ),
-          const SizedBox(width: 8),
         ],
       ),
       body: Form(
         key: _formKey,
-        child: ListView(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
-          children: [
-            // User avatar and "What's on your mind?" section
-            Row(
-              children: [
-                CircleAvatar(
-                  radius: 24,
-                  backgroundColor: Theme.of(context).primaryColor,
-                  child: const Icon(Icons.person, color: Colors.white),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    "What's on your mind?",
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          color: Colors.grey[600],
-                        ),
-                  ),
-                ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildTypeDropdown(),
+              const SizedBox(height: 16),
+              _buildTitleField(),
+              const SizedBox(height: 16),
+              _buildContentField(),
+              const SizedBox(height: 16),
+              _buildImageUrlField(),
+              if (_imageUrlController.text.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _buildImagePreview(),
               ],
-            ),
-            const SizedBox(height: 20),
-
-            // Title field (required)
-            TextFormField(
-              controller: _titleController,
-              decoration: InputDecoration(
-                hintText: 'Title',
-                labelText: 'Title *',
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                filled: true,
-                fillColor: Colors.grey[50],
-              ),
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w500,
-              ),
-              validator: (value) {
-                if (value == null || value.trim().isEmpty) {
-                  return 'Please enter a title';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 12),
-
-            // Content field
-            TextFormField(
-              controller: _contentController,
-              maxLines: 8,
-              decoration: InputDecoration(
-                hintText: "What's happening?",
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                filled: true,
-                fillColor: Colors.grey[50],
-              ),
-              validator: (value) {
-                if (value == null || value.trim().isEmpty) {
-                  return 'Please write something';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 12),
-
-            // Image URL field (optional)
-            TextFormField(
-              controller: _imageController,
-              decoration: InputDecoration(
-                hintText: 'Image URL (Optional)',
-                prefixIcon: const Icon(Icons.image),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                filled: true,
-                fillColor: Colors.grey[50],
-              ),
-            ),
-            const SizedBox(height: 20),
-
-            // Subject selector
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.grey[100],
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Subject *',
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    value: _selectedType,
-                    decoration: InputDecoration(
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      filled: true,
-                      fillColor: Colors.white,
-                    ),
-                    items: _allowedTypes.map((type) {
-                      return DropdownMenuItem(
-                        value: type,
-                        child: Text(type),
-                      );
-                    }).toList(),
-                    onChanged: (value) {
-                      if (value != null) {
-                        setState(() {
-                          _selectedType = value;
-                        });
-                      }
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
+  Widget _buildTypeDropdown() {
+    return DropdownButtonFormField<PostType>(
+      value: _selectedType,
+      decoration: InputDecoration(
+        labelText: 'Subject',
+        prefixIcon: const Icon(Icons.category_outlined),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      items: PostType.values.map((type) {
+        return DropdownMenuItem(value: type, child: Text(type.value));
+      }).toList(),
+      onChanged: (value) {
+        if (value != null) setState(() => _selectedType = value);
+      },
+    );
+  }
+
+  Widget _buildTitleField() {
+    return TextFormField(
+      controller: _titleController,
+      decoration: InputDecoration(
+        labelText: 'Title (optional)',
+        hintText: 'Add a title...',
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      textCapitalization: TextCapitalization.sentences,
+    );
+  }
+
+  Widget _buildContentField() {
+    return TextFormField(
+      controller: _contentController,
+      decoration: InputDecoration(
+        labelText: 'Content',
+        hintText: 'What\'s on your mind?',
+        alignLabelWithHint: true,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      maxLines: 8,
+      textCapitalization: TextCapitalization.sentences,
+      validator: (v) {
+        if (v == null || v.trim().isEmpty) return 'Please enter some content';
+        if (v.trim().length < 10) return 'Content must be at least 10 characters';
+        return null;
+      },
+    );
+  }
+
+  Widget _buildImageUrlField() {
+    return TextFormField(
+      controller: _imageUrlController,
+      decoration: InputDecoration(
+        labelText: 'Image URL (optional)',
+        hintText: 'https://example.com/image.jpg',
+        prefixIcon: const Icon(Icons.image_outlined),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      keyboardType: TextInputType.url,
+      onChanged: (_) => setState(() {}),
+    );
+  }
+
+  Widget _buildImagePreview() {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: Image.network(
+        _imageUrlController.text,
+        height: 200,
+        width: double.infinity,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => Container(
+          height: 100,
+          decoration: BoxDecoration(
+            color: Colors.grey[200],
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: const Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.broken_image, size: 32, color: Colors.grey),
+                SizedBox(height: 4),
+                Text('Invalid image URL', style: TextStyle(color: Colors.grey)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
