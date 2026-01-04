@@ -5,7 +5,10 @@ library;
 class AppConfig {
   AppConfig._();
 
-  static const String baseUrl = 'http://localhost:4000';
+  // When running on local server:
+  // static const String baseUrl = 'http://localhost:4000';
+
+  static const String baseUrl = 'https://study-verse-sysw.onrender.com';
 
   static const String loginEndpoint = '/api/login';
   static const String signupEndpoint = '/api/signup';
