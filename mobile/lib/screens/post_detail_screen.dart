@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/post.dart';
 import '../models/comment.dart';
 import '../models/comment_request.dart';
 import '../services/api_service.dart';
+import '../utils/constants.dart';
 import 'profile_screen.dart';
 
 class PostDetailScreen extends StatefulWidget {
@@ -74,6 +76,20 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
     // Implement voting logic here, e.g., call API and reload post
     // If not implemented, just reload post for now
     _loadPost();
+  }
+
+  void _sharePost() async {
+    final url = '${AppConstants.baseUrl}${AppConstants.postsEndpoint}/${widget.postId}';
+    await Clipboard.setData(ClipboardData(text: url));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Link copied to clipboard: $url'),
+          backgroundColor: Colors.green,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   @override
@@ -210,11 +226,18 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
                                     style: TextStyle(color: Colors.grey[600]),
                                   ),
                                   const SizedBox(width: 16),
-                                  Icon(Icons.share, size: 20, color: Colors.grey[600]),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '${_post!.shares}',
-                                    style: TextStyle(color: Colors.grey[600]),
+                                  GestureDetector(
+                                    onTap: () => _sharePost(),
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.share, size: 20, color: Colors.grey[600]),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          '${_post!.shares}',
+                                          style: TextStyle(color: Colors.grey[600]),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ],
                               ),

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../services/api_service.dart';
 import '../models/post.dart';
 import '../models/post_list_response.dart';
+import '../utils/constants.dart';
 import 'create_post_screen.dart';
 import 'login_screen.dart';
 import 'post_detail_screen.dart';
@@ -75,6 +77,20 @@ class _HomeScreenState extends State<HomeScreen> {
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (context) => const LoginScreen()),
         (route) => false,
+      );
+    }
+  }
+
+  void _sharePost(int postId) async {
+    final url = '${AppConstants.baseUrl}${AppConstants.postsEndpoint}/$postId';
+    await Clipboard.setData(ClipboardData(text: url));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Link copied to clipboard: $url'),
+          backgroundColor: Colors.green,
+          duration: const Duration(seconds: 2),
+        ),
       );
     }
   }
@@ -215,6 +231,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           return _RedditPostCard(
                             post: post,
                             onVote: (type) => _handleVote(post.id, type),
+                            onShare: _sharePost,
                           );
                         },
                       ),
@@ -242,8 +259,13 @@ class _HomeScreenState extends State<HomeScreen> {
 class _RedditPostCard extends StatelessWidget {
   final Post post;
   final Function(String) onVote;
+  final Function(int) onShare;
 
-  const _RedditPostCard({required this.post, required this.onVote});
+  const _RedditPostCard({
+    required this.post,
+    required this.onVote,
+    required this.onShare,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -408,11 +430,18 @@ class _RedditPostCard extends StatelessWidget {
                           style: TextStyle(fontSize: 12, color: Colors.grey[600]),
                         ),
                         const SizedBox(width: 16),
-                        Icon(Icons.share_outlined, size: 16, color: Colors.grey[600]),
-                        const SizedBox(width: 4),
-                        Text(
-                          'Share',
-                          style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                        GestureDetector(
+                          onTap: () => onShare(post.id),
+                          child: Row(
+                            children: [
+                              Icon(Icons.share_outlined, size: 16, color: Colors.grey[600]),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Share',
+                                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ),
