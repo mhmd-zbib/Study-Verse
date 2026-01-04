@@ -2,21 +2,21 @@ class SignupResponse {
   final int id;
   final String username;
   final String email;
-  final String createdAt;
+  final String token;
 
   SignupResponse({
     required this.id,
     required this.username,
     required this.email,
-    required this.createdAt,
+    required this.token,
   });
 
   factory SignupResponse.fromJson(Map<String, dynamic> json) {
     return SignupResponse(
-      id: json['id'] as int,
+      id: json['id'] is int ? json['id'] : int.parse(json['id'].toString()),
       username: json['username'] as String,
       email: json['email'] as String,
-      createdAt: json['created_at'] as String,
+      token: json['token'] as String,
     );
   }
 
@@ -25,7 +25,7 @@ class SignupResponse {
       'id': id,
       'username': username,
       'email': email,
-      'created_at': createdAt,
+      'token': token,
     };
   }
 }

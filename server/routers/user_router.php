@@ -10,6 +10,7 @@ register_route('POST', '/api/signup', function() use ($userController) {
         http_response_code($response->status === 'success' ? 201 : 400);
         echo json_encode($response);
     } catch (ErrorHandler $e) {
+        error_log("Signup ErrorHandler: " . $e->getMessage());
         http_response_code($e->getCode());
         echo json_encode([
             'status' => 'error',
@@ -17,10 +18,12 @@ register_route('POST', '/api/signup', function() use ($userController) {
             'data' => null
         ]);
     } catch (Exception $e) {
+        error_log("Signup Exception: " . $e->getMessage());
+        error_log("Stack trace: " . $e->getTraceAsString());
         http_response_code(500);
         echo json_encode([
             'status' => 'error',
-            'message' => 'Internal server error',
+            'message' => 'Internal server error: ' . $e->getMessage(),
             'data' => null
         ]);
     }

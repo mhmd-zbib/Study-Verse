@@ -60,43 +60,23 @@ class _SignupScreenState extends State<SignupScreen> {
         if (!mounted) return;
         
         if (response.isSuccess && response.data != null) {
-          // Auto-login after successful signup
-          final loginRequest = LoginRequest(
-            email: _emailController.text.trim(),
-            password: _passwordController.text,
-          );
+          // Save the token from signup response
+          await _apiService.saveAuthToken(response.data!.token);
           
-          final loginResponse = await _apiService.login(loginRequest);
-          
-          if (loginResponse.isSuccess && loginResponse.data != null) {
-            // Save the auth token
-            await _apiService.saveAuthToken(loginResponse.data!.token);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Welcome, ${response.data!.username}!'),
+                backgroundColor: Colors.green,
+                duration: const Duration(seconds: 1),
+              ),
+            );
             
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Welcome, ${response.data!.username}!'),
-                  backgroundColor: Colors.green,
-                  duration: const Duration(seconds: 1),
-                ),
-              );
-              
-              // Navigate to home screen
-              Navigator.pushReplacement(
-                context,
-                MaterialPageRoute(builder: (context) => const HomeScreen()),
-              );
-            }
-          } else {
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Account created! Please login.'),
-                  backgroundColor: Colors.green,
-                ),
-              );
-              Navigator.pop(context);
-            }
+            // Navigate to home screen
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(builder: (context) => const HomeScreen()),
+            );
           }
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
