@@ -1,0 +1,30 @@
+Hello Dr.  
+This is project 2. To access the project in a better way here is my github repository:
+https://github.com/mhmd-zbib/Study-Verse
+
+The service is deployed on render.com with the URL:
+https://study-verse-sysw.onrender.com
+The deployment startegy follows pipeline with Dockerfile that containerize
+the service and pushes it to cloud. 
+
+The database (mysql) is hosted on Digital Ocean, with Aiven provider.
+You can check the database connection at /server/config/Database.php
+
+When being used online (not from localhost) the api calls will be slow.
+In addition to that Render uses a serverless function,
+the server will be offline util you call it and it needs some time to start
+and it will get ready to take api calls.
+
+The apis are not the traditional file_name.php format, i created a router mapper
+that maps my apis to the files, e.g. "/user.php" -> "/api/users"
+
+You can find all the API documentation at /server/API_DOCUMENTATION.md
+
+
+NOTE:
+I have created a auth system using bcrypt to hash the password and save on server,
+and a random generated phrase as the token (didnt use JWT for simplicity).
+The way it works is that it saves the token for the user in the db (stateful)
+and when they do any req (e.g. creating a post) the system checks the token
+for which user and proceeds (through a middleware).
+
