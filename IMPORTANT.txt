@@ -7,8 +7,13 @@ https://study-verse-sysw.onrender.com
 The deployment startegy follows pipeline with Dockerfile that containerize
 the service and pushes it to cloud. 
 
+You can run the service bash going to /server/scripts
+There is run.sh (for Linux/ Macos) and run.bat (for windows)
+
 The database (mysql) is hosted on Digital Ocean, with Aiven provider.
 You can check the database connection at /server/config/Database.php
+There is a file /server/setup.php that is responsible for creating the
+tables on the database 
 
 When being used online (not from localhost) the api calls will be slow.
 In addition to that Render uses a serverless function,
